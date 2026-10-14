@@ -1,41 +1,67 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>后台管理 · 鹈鹕观察站</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script defer src="/privacy.js"></script><script defer src="/admin.js"></script></head>
-<body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>后台管理 · 鹈鹕观察站</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script defer src="/privacy.js"></script><script defer src="/live.js"></script><script defer src="/admin.js"></script></head>
+<body class="group-admin">
   <a class="skip-link" href="#admin-content">跳到主要内容</a>
-  <nav class="topbar" aria-label="主导航"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">鹈鹕观察站 <span>ADMIN CONSOLE</span></a><div class="action-buttons"><button class="button secondary" id="logout" hidden>退出登录</button><a class="button secondary" href="/">返回公开页面 ↗</a></div></nav>
+  <nav class="topbar" aria-label="主导航"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">鹈鹕观察站 <span>ADMIN CONSOLE</span></a><div class="action-buttons"><a class="button secondary" href="/admin/records" target="_blank" rel="noopener">生成记录 ↗</a><button class="button secondary" id="logout" hidden>退出登录</button><a class="button secondary" href="/">返回公开页面 ↗</a></div></nav>
   <main class="admin-main" id="main-content">
-    <header class="page-head"><div><div class="eyebrow">SYSTEM SETTINGS <span>/ ADMIN</span></div><h1>后台检测，由你设定<span class="accent">。</span></h1><p>保存即生效，无需重启服务。公开页面只展示脱敏信息。</p></div><span class="badge neutral" id="admin-status">连接管理服务中</span></header>
+    <header class="page-head"><div><div class="eyebrow">PELICAN STUDIO <span>/ ADMIN</span></div><h1>鹈鹕动画<span class="accent">定时生成</span></h1><p>管理循环组并控制生成；作品和请求详情在右上角“生成记录”。</p></div><span class="badge neutral" id="admin-status">连接管理服务中</span></header>
     <div id="admin-content" hidden>
-      <section class="panel settings-panel admin-settings nodes-panel" aria-labelledby="nodes-title">
-        <div class="nodes-heading"><div class="section-heading"><span class="number">01</span><div><h2 id="nodes-title">模型节点</h2><p>可复制节点、批量勾选检测；定时任务会按顺序检测所有已启用节点。</p></div></div><div class="action-buttons"><button class="button secondary" type="button" id="bulk-run" disabled>检测所选节点</button><button class="button primary" type="button" id="add-node">＋ 新增节点</button></div></div>
-        <div class="nodes-toolbar"><div class="node-filters"><label class="search-field" for="node-search"><span class="sr-only">搜索节点</span><input id="node-search" type="search" name="node_search" placeholder="搜索节点、模型或地址…" autocomplete="off"></label><label for="node-status-filter"><span class="sr-only">筛选节点状态</span><select id="node-status-filter" name="node_status"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="unconfigured">未配置密钥</option></select></label></div><label class="select-all-label"><input type="checkbox" id="select-all-nodes"> 全选当前结果</label><span id="selected-node-count">已选 0 个</span></div>
-        <div id="node-list" aria-live="polite"></div>
-        <p class="field-note">更换当前节点不影响已发出的请求。后台同一时刻执行一轮检测，防止重复消耗额度。</p>
+      <section class="panel settings-panel codex-account"><div><div class="eyebrow">CHATGPT LOGIN</div><h2>Codex 账号同步</h2><p id="codex-status" role="status">加载本次启动的同步状态…</p><p class="field-note">每次启动默认暂停，请手动同步账号与模型，再点击开始。关闭最后一个已登录页面或退出登录会暂停生成；重新打开后需再次同步账号。</p><p id="codex-login-hint" role="alert" hidden></p></div><button class="button secondary" id="refresh-codex" type="button">同步账号与模型</button></section>
+      <section class="panel group-workspace combo-panel" aria-labelledby="combo-title">
+        <header class="group-workspace-heading"><div><div class="eyebrow">LOOP GROUPS</div><h2 id="combo-title">循环组设置</h2><p>选一个组运行，在同一个地方管理模型、次数和间隔。</p></div><span class="workspace-caption">一个模型也可以成组</span></header>
+        <div class="group-runbar">
+          <div class="group-run-select"><label for="current-group">当前运行组</label><select id="current-group" aria-describedby="current-group-hint"></select><p id="current-group-hint" class="field-note">暂停后可切换循环组，切换后需手动开始。</p></div>
+          <div class="group-run-controls"><div class="action-buttons"><button class="button primary" type="button" id="admin-start">开始循环</button><button class="button secondary" type="button" id="admin-stop" disabled>暂停生成</button><button class="button secondary" type="button" id="admin-run">生成一次</button></div><div class="group-next"><span>下次生成</span><strong id="admin-next">尚未启用</strong></div><input type="checkbox" id="admin-enabled" disabled hidden aria-label="循环生成状态"></div>
+        </div>
+        <div class="group-workspace-body">
+          <aside class="group-library" aria-labelledby="group-library-title">
+            <div class="group-library-heading"><h3 id="group-library-title">已保存的组 <span id="group-count">0</span></h3><button class="button secondary" type="button" id="new-loop-group">＋ 新建</button></div>
+            <p class="field-note">点击编辑配置；运行哪个组由上方选择。</p>
+            <div id="loop-group-list" class="loop-group-list"></div>
+          </aside>
+          <form id="loop-group-form" class="loop-group-editor settings-panel admin-settings">
+            <div class="group-editor-heading"><div><div class="eyebrow" id="group-editor-mode">NEW GROUP</div><h3 id="group-editor-title">新建循环组</h3></div><label class="toggle-row group-enabled" for="loop-group-enabled"><span>启用此组</span><input type="checkbox" id="loop-group-enabled" role="switch" checked><span class="switch" aria-hidden="true"></span></label></div>
+            <div class="group-basics"><div><label for="loop-group-name">组名称</label><input id="loop-group-name" maxlength="60" required placeholder="例如：快速模型对比"></div><div class="interval-field"><label for="loop-group-interval">每次生成后等待</label><div><input id="loop-group-interval" type="number" min="1" max="86400" step="1" value="1800" required aria-describedby="group-interval-help"><span>秒</span></div></div></div>
+            <p id="group-interval-help" class="field-note">从每张生成结束后计时，本组独立生效。启用后可选为当前组，不会自动开始。</p>
+            <section class="group-models" aria-labelledby="group-models-title"><div class="group-models-heading"><div><h4 id="group-models-title">模型执行顺序</h4><p class="field-note">从上到下执行，完成最后一行后回到第一行。</p></div><button class="button secondary" type="button" id="add-group-pair">＋ 添加模型</button></div><div id="group-pair-list" aria-label="模型与思考强度组合"></div><p class="group-models-note">每行次数默认为 1；先完成本行次数，再执行下一行，每次之间均等待本组间隔。</p></section>
+            <div class="group-savebar"><p id="group-selection-summary" class="field-note" role="status"></p><button class="button primary" type="submit" id="save-loop-group">保存循环组</button></div>
+            <p id="group-result" class="form-message" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+        <div class="group-workspace-footer"><p id="admin-sync" class="field-note" role="status">正在连接服务…</p><p>连续失败 2 次自动暂停 · 手动取消不计入失败</p></div>
+        <p id="admin-message" class="form-message group-operation-message" role="status" aria-live="polite"></p>
       </section>
-      <section class="panel settings-panel admin-settings run-monitor-panel" aria-labelledby="run-monitor-title"><div class="section-heading"><span class="number">02</span><div><h2 id="run-monitor-title">检测进度与历史</h2><p>实时查看正在执行的节点，并回顾最近 48 轮检测。</p></div></div><div id="admin-stats" class="admin-stats" aria-label="最近 24 小时统计"></div><div id="admin-run-progress" class="admin-run-progress" role="status" aria-live="polite">暂无检测任务。</div><div id="admin-run-history" class="admin-run-history"></div></section>
-      <form id="admin-form" autocomplete="off" class="admin-layout system-form">
-        <section class="panel settings-panel admin-settings"><div class="section-heading"><span class="number">03</span><div><h2>调度与系统配置</h2><p>新配置用于下一次请求，正在运行的请求不受影响。</p></div></div>
-          <div class="admin-fields"><label for="interval">检测时间间隔 <span>分钟</span></label><input id="interval" name="interval_minutes" type="number" min="1" max="1440" step="1" required><p class="field-note">支持 1–1440 分钟。修改后按新间隔重新计算下次检测时间。</p>
-          <div class="form-row"><div><label for="timeout">后台请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="600" step="1" required></div><div><label for="max-tokens">后台输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
-          <label for="retry-count">后台失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">默认重试 2 次，最多请求 3 次；仅重试临时请求故障，所有尝试共用本项超时预算。</p>
-          <label class="toggle-row" for="admin-enabled"><span><b>启用后台自动检测</b><small>暂停后仍可由管理员单次检测</small></span><input type="checkbox" id="admin-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
-          <label class="toggle-row" for="guest-enabled"><span><b>开放访客独立测试</b><small>使用访客当次提交的接口和密钥</small></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
-          <div class="admin-next"><span>下次后台检测</span><strong id="admin-next">尚未启用</strong><small>北京时间 UTC+8</small></div></div>
+      <form id="admin-form" autocomplete="off" class="system-form shared-settings-form">
+        <section class="panel settings-panel admin-settings shared-settings" aria-labelledby="quick-title">
+          <div class="shared-settings-heading"><div><h2 id="quick-title">通用生成设置</h2><p>所有循环组共用的提示词和请求参数。</p></div><button class="button secondary" type="submit" id="admin-save">保存通用设置</button></div>
+          <label for="task-prompt-editor">生成提示词</label><textarea id="task-prompt-editor" name="task_prompt" rows="5" maxlength="4000" required></textarea><p class="field-note">所有循环组共用，保存后用于下一次请求；正在生成的任务保持原提示词。</p>
+          <details class="admin-advanced"><summary>高级设置<span>请求限额与访客权限</span></summary><div class="advanced-fields">
+            <div class="form-row"><div><label for="timeout">请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required></div><div><label for="max-tokens">输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
+            <p id="timeout-help" class="field-note">单次请求的最长等待时间，默认 600 秒（10 分钟），最多 1800 秒（30 分钟）。若 max、ultra 频繁超时，可提高此值后重试；到时会停止当前任务并记录超时。</p>
+            <label for="retry-count">失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">Codex 使用账号额度；API Token 上限不影响 Codex CLI。</p>
+            <label class="toggle-row" for="guest-enabled"><span><b>开放访客独立生成</b><small>访客使用自己提交的接口和密钥</small></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
+          </div></details>
+          <p class="field-note shared-settings-note">开始循环或生成一次会同时保存这里的设置。暂停会取消当前任务并停止循环；生成一次仅执行当前组的第一个模型。</p>
         </section>
-        <div class="admin-actions"><div><p id="admin-message" class="form-message" role="status" aria-live="polite"></p><p class="field-note">访客凭据不保存；仅脱敏结果公开保留 1 小时。</p></div><div class="action-buttons"><button class="button secondary" type="button" id="admin-run">测试当前节点一次</button><button class="button primary" type="submit" id="admin-save">保存系统配置</button></div></div>
       </form>
+        <section class="settings-panel admin-settings nodes-panel" aria-labelledby="nodes-title" hidden>
+          <div class="nodes-heading"><div class="section-heading"><span class="number">02</span><div><h2 id="nodes-title">模型节点</h2><p>已启用的组合按节点顺序轮流运行，同一时间只执行一个。</p></div></div><div class="action-buttons"><button class="button secondary" type="button" id="bulk-run" disabled>生成所选节点</button><button class="button primary" type="button" id="add-node">＋ 新增节点</button></div></div>
+          <div class="nodes-toolbar"><div class="node-filters"><label class="search-field" for="node-search"><span class="sr-only">搜索节点</span><input id="node-search" type="search" name="node_search" placeholder="搜索节点、模型或地址…" autocomplete="off"></label><label for="node-status-filter"><span class="sr-only">筛选节点状态</span><select id="node-status-filter" name="node_status"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="unconfigured">未配置凭据</option></select></label></div><label class="select-all-label"><input type="checkbox" id="select-all-nodes"> 全选当前结果</label><span id="selected-node-count">已选 0 个</span></div>
+          <div id="node-list" aria-live="polite"></div><p class="field-note">同一时间只执行一轮，避免重复消耗额度。</p>
+        </section>
+
     </div>
     <footer><span>后台配置修改仅对站点任务生效，访客测试独立执行。</span><span class="footer-source"><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub 源码 ↗</a><span class="footer-divider">/</span><span>Commit <code>__GIT_COMMIT__</code></span></span><a href="/">查看公开观察站 ↗</a></footer>
   </main>
   <dialog id="node-dialog" aria-labelledby="node-title"><form id="node-form" autocomplete="off">
     <div class="eyebrow">MODEL NODE</div><h2 id="node-title">新增节点</h2>
     <label for="node-name">节点名称</label><input id="node-name" required maxlength="60" placeholder="例如：主线路、备用线路">
-          <div class="saved-settings"><div><span>已保存的 API 地址</span><strong id="saved-url">****</strong></div><div><span>已保存的 API Key</span><strong id="saved-key">尚未配置</strong></div></div>
+          <div id="api-credentials"><div class="saved-settings"><div><span>已保存的 API 地址</span><strong id="saved-url">****</strong></div><div><span>已保存的 API Key</span><strong id="saved-key">尚未配置</strong></div></div>
           <label for="admin-url">更换 API 地址</label><input id="admin-url" type="text" placeholder="留空保留当前地址" maxlength="2048" autocomplete="off" spellcheck="false" data-secret>
           <label for="admin-key">更换 API Key</label><input id="admin-key" type="text" placeholder="留空保留当前密钥" maxlength="4096" autocomplete="off" spellcheck="false" data-secret><p class="field-note">更换地址时需同时填写该地址的密钥。保存后不会返回完整地址或密钥。</p>
-          <label for="admin-model">模型名称</label><input id="admin-model" required maxlength="120" autocomplete="off">
-          <div class="form-row"><div><label for="admin-effort">思考强度</label><select id="admin-effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select></div><div><label for="admin-protocol">接口协议</label><select id="admin-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></div></div>
+          </div><p id="codex-node-note" class="field-note" hidden>复用本机 ChatGPT 登录，无需 API 地址或 Key。可复制节点，分别选择模型或思考强度。</p><label id="codex-model-label" for="codex-model-select" hidden>账号可用模型</label><select id="codex-model-select" hidden><option value="">手动填写模型名称</option></select><label for="admin-model">模型名称</label><input id="admin-model" required maxlength="120" autocomplete="off">
+          <div class="form-row"><div><label for="admin-effort">思考强度</label><select id="admin-effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option><option>ultra</option></select></div><div><label for="admin-protocol">接入方式</label><select id="admin-protocol"><option value="codex">Codex · ChatGPT 登录</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></div></div>
     <p id="node-message" class="form-message" role="status"></p>
     <div class="action-buttons"><button class="button secondary" type="button" id="node-cancel">取消</button><button class="button primary" type="submit" id="node-save">保存节点</button></div>
   </form></dialog>

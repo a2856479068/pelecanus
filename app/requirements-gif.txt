@@ -1,0 +1,3 @@
+# Optional GIF export; the core server still uses only the standard library.
+playwright>=1.52,<2
+Pillow>=11.3,<13

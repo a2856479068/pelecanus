@@ -7,7 +7,7 @@ services:
     container_name: manxue-ai
     restart: unless-stopped
     ports:
-      - "127.0.0.1:18765:8765"
+      - "127.0.0.1:18766:8765"
     environment:
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     volumes:

@@ -1,0 +1,154 @@
+// Deterministic tests of the real synchronization module; no server or model calls.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname,'../app/web/live.js'),'utf8');
+
+function harness({managed=false,beacon=true,stream=false,serverStream=stream}={}) {
+  let now=0, serial=0;
+  const timers=new Map(), requests=[], states=[], errors=[], log=[];
+  const handlers={}, posts=[], beacons=[], streams=[];
+  const context = {window:{}, performance:{now:()=>now}, AbortController,
+    Blob, navigator:{sendBeacon:(url,body)=>{if(beacon)beacons.push({url,body});return beacon;}},
+    addEventListener:(name,fn)=>{handlers[name]=fn;}, document:{hidden:false}, console:{error:(...args)=>log.push(args)},
+    setTimeout:(fn,delay)=>{const id=++serial;timers.set(id,{fn,at:now+delay});return id;},
+    clearTimeout:id=>timers.delete(id),
+    fetch:(url,options)=>{
+      if(url!=='/api/state') {
+        posts.push({url,options,body:JSON.parse(options.body)});
+        return Promise.resolve({ok:true,json:async()=>({ok:true})});
+      }
+      return new Promise((resolve,reject)=>{
+      assert.equal(url,'/api/state'); assert.equal(options.cache,'no-store');
+      const request={resolve:()=>resolve({ok:true,json:async()=>({server_time:now/1000,settings:{},authenticated:managed,page_presence_required:managed,page_presence_transport:serverStream?'stream':undefined})}),reject,signal:options.signal};
+      requests.push(request);
+      options.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+    });}};
+  if(stream) context.EventSource=class {
+    constructor(url){this.url=url;this.readyState=0;streams.push(this);}
+    close(){this.readyState=2;this.closed=true;}
+  };
+  vm.runInNewContext(source,context);
+  const live=context.window.PelicanLive;
+  const flush=async()=>{for(let i=0;i<12;i++) await Promise.resolve();};
+  async function advance(ms) {
+    const target=now+ms;
+    while (true) {
+      const next=[...timers.entries()].filter(([,t])=>t.at<=target).sort((a,b)=>a[1].at-b[1].at)[0];
+      if (!next) break;
+      now=next[1].at; timers.delete(next[0]); next[1].fn(); await flush();
+    }
+    now=target; await flush();
+  }
+  const start=(listener=value=>states.push(value))=>live.start(listener,error=>errors.push(error.kind));
+  return {live,start,requests,states,errors,log,flush,advance,handlers,posts,beacons,streams,context};
+}
+
+test('persistent presence connection survives background timers and native reconnects',async()=>{
+  const h=harness({managed:true,stream:true});h.start();h.requests[0].resolve();await h.flush();
+  assert.equal(h.streams.length,1);assert.equal(h.posts.length,0);
+  assert.match(h.streams[0].url,/^\/api\/admin\/page\/events\?page_id=.+&sequence=1$/);
+  h.streams[0].readyState=1;h.context.document.hidden=true;h.handlers.visibilitychange();
+  for(let i=0;i<65;i++){await h.advance(1000);h.requests.at(-1).resolve();await h.flush();}
+  assert.equal(h.streams.length,1);assert.equal(h.beacons.length,0);assert.equal(h.posts.length,0);
+  h.streams[0].readyState=0;await h.advance(1000);h.requests.at(-1).resolve();await h.flush();
+  assert.equal(h.streams.length,1,'native EventSource retries use the existing connection');
+  h.handlers.pagehide();await h.flush();
+  assert.equal(h.streams[0].closed,true);
+  const leave=JSON.parse(await h.beacons[0].body.text());assert.equal(leave.sequence,2);
+  h.handlers.pageshow();h.requests.at(-1).resolve();await h.flush();
+  assert.equal(h.streams.length,2);assert.match(h.streams[1].url,/&sequence=3$/);
+});
+
+test('new frontend retains heartbeat when the running server has not enabled streaming',async()=>{
+  const h=harness({managed:true,stream:true,serverStream:false});
+  h.start();h.requests[0].resolve();await h.flush();
+  assert.equal(h.streams.length,0);assert.equal(h.posts.length,1);
+  assert.equal(h.posts[0].url,'/api/admin/page/presence');
+});
+
+test('authenticated page heartbeats are bounded and never read account interfaces',async()=>{
+  const h=harness({managed:true});h.start();h.requests[0].resolve();await h.flush();
+  assert.equal(h.posts.length,1);assert.equal(h.posts[0].url,'/api/admin/page/presence');
+  assert.equal(h.posts[0].options.credentials,'same-origin');
+  for(let i=0;i<11;i++){await h.advance(1000);h.requests.at(-1).resolve();await h.flush();}
+  assert.equal(h.posts.length,2,'presence interval is ten seconds');
+  assert.equal(h.posts[1].body.sequence,2);
+  assert.equal(h.posts[0].body.page_id,h.posts[1].body.page_id);
+  assert.ok(h.posts.every(p=>p.url==='/api/admin/page/presence'));
+  const other=harness({managed:true});other.start();other.requests[0].resolve();await other.flush();
+  assert.notEqual(h.posts[0].body.page_id,other.posts[0].body.page_id,'each page owns a separate lease');
+});
+
+test('pagehide sends ordered close beacon; back-forward restoration registers again',async()=>{
+  const h=harness({managed:true});h.start();h.requests[0].resolve();await h.flush();
+  h.handlers.pagehide();await h.flush();
+  assert.equal(h.beacons.length,1);assert.equal(h.beacons[0].url,'/api/admin/page/leave');
+  assert.equal(h.beacons[0].body.type,'application/json');
+  const leave=JSON.parse(await h.beacons[0].body.text());
+  assert.equal(leave.sequence,2);assert.equal(leave.page_id,h.posts[0].body.page_id);
+  const before=h.requests.length;await h.advance(20000);assert.equal(h.requests.length,before);
+  h.handlers.pageshow();h.requests.at(-1).resolve();await h.flush();
+  assert.equal(h.posts.at(-1).body.sequence,3);
+});
+
+test('failed beacon uses keepalive; anonymous pages send no presence or close',async()=>{
+  const h=harness({managed:true,beacon:false});h.start();h.requests[0].resolve();await h.flush();
+  h.handlers.pagehide();await h.flush();
+  assert.equal(h.posts.at(-1).url,'/api/admin/page/leave');
+  assert.equal(h.posts.at(-1).options.keepalive,true);
+  const anonymous=harness();anonymous.start();anonymous.requests[0].resolve();await anonymous.flush();
+  anonymous.handlers.pagehide();await anonymous.flush();
+  assert.equal(anonymous.posts.length,0);assert.equal(anonymous.beacons.length,0);
+});
+
+test('switching to a background tab does not send a close notification',async()=>{
+  const h=harness({managed:true});h.start();h.requests[0].resolve();await h.flush();
+  h.context.document.hidden=true;h.handlers.visibilitychange();await h.flush();
+  assert.equal(h.beacons.length,0);assert.equal(h.posts.length,1);
+});
+
+test('response slower than 3 seconds is accepted; old state is never advanced',async()=>{
+  const h=harness();h.start();h.requests[0].resolve();await h.flush();
+  assert.equal(h.live.fresh(),true);
+  await h.advance(1000);
+  assert.equal(h.requests.length,2);
+  await h.advance(4000);
+  assert.equal(h.requests[1].signal.aborted,false);
+  assert.equal(h.live.fresh(),false);assert.equal(h.live.now(),null);
+  assert.deepEqual(h.errors,['slow']);
+  h.requests[1].resolve();await h.flush();
+  assert.equal(h.live.fresh(),true);assert.equal(h.states.length,2);
+});
+test('first failure retries, repeated failure reports offline, success recovers',async()=>{
+  const h=harness();h.start();h.requests[0].reject(new Error('network'));await h.flush();
+  assert.deepEqual(h.errors,['retry']);
+  await h.advance(1000);h.requests[1].reject(new Error('network'));await h.flush();
+  assert.deepEqual(h.errors,['retry','offline']);assert.equal(h.live.now(),null);
+  await h.advance(1000);h.requests[2].resolve();await h.flush();
+  assert.equal(h.live.fresh(),true);
+  await h.advance(1000);h.requests[3].reject(new Error('network'));await h.flush();
+  assert.equal(h.errors.at(-1),'retry');
+});
+test('render exceptions are identified and do not stop subsequent polling',async()=>{
+  const h=harness();let fail=true;
+  h.start(value=>{if(fail) throw new Error('missing element');h.states.push(value);});
+  h.requests[0].resolve();await h.flush();
+  assert.deepEqual(h.errors,['render']);assert.equal(h.live.fresh(),false);
+  assert.match(h.live.errorMessage({kind:'render'}),/页面状态更新失败/);
+  fail=false;await h.advance(1000);h.requests[1].resolve();await h.flush();
+  assert.equal(h.live.fresh(),true);assert.equal(h.states.length,1);
+});
+test('hung requests time out without overlapping; focus invalidation is not a disconnect',async()=>{
+  const h=harness();h.start();await h.advance(9999);
+  assert.equal(h.requests.length,1);assert.equal(h.requests[0].signal.aborted,false);
+  await h.advance(1);assert.equal(h.requests[0].signal.aborted,true);
+  assert.equal(h.errors.at(-1),'retry');
+  await h.advance(1000);assert.equal(h.requests.length,2);
+  const count=h.errors.length;h.live.invalidate(false);await h.flush();await h.advance(0);
+  assert.equal(h.requests[1].signal.aborted,true);assert.equal(h.requests.length,3);
+  h.requests[2].resolve();await h.flush();
+  assert.equal(h.errors.length,count);assert.equal(h.live.fresh(),true);
+});
