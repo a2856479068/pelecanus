@@ -100,8 +100,8 @@ def record_value(record, key, default=None):
 
 def run_filename(record):
     started = record_value(record, "started") or record_value(record, "submitted") or record_value(record, "created") or 0
-    # Match the gallery's UTC+8 display, even when the server runs in UTC.
-    stamp = time.strftime("%m%d-%H%M%S", time.gmtime(float(started) + 8 * 3600))
+    # Follow this computer's timezone, including the offset at the request date.
+    stamp = time.strftime("%m%d-%H%M%S", time.localtime(float(started)))
     model = re.sub(r"^gpt-(?=\d)", "gpt", filename_slug(record_value(record, "model"), "model"), flags=re.I)
     return f"{model}-{stamp}.svg"
 
@@ -1888,18 +1888,15 @@ class Monitor:
             db.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
         return {"deleted": len(run_ids)}
 
-    def cleanup_empty_runs(self, account="all"):
-        """Remove finished records without a preview, preserving the outcome ledger."""
-        account_clause, account_args = account_filter(account)
-        where = " WHERE r.favorite=0 AND r.status IN ('success','passed','invalid','error','cancelled')"
+    def cleanup_empty_runs(self):
+        """Clear previewless records across all accounts, keeping active work and statistics."""
+        where = " WHERE r.status NOT IN ('running','queued')"
         where += " AND length(COALESCE(i.svg,''))=0 AND length(COALESCE(r.svg,''))=0"
-        if account_clause:
-            where += " AND " + account_clause
         with self.lock, self.db() as db:
-            # Selection and deletion share the transaction/worker lock: a newly
-            # completed or favorited work cannot disappear between the two.
+            # Selection and deletion share the transaction/worker lock, so a
+            # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = [row['id'] for row in db.execute(RUN_SELECT + where, account_args)
+            ids = [row['id'] for row in db.execute(RUN_SELECT + where)
                    if not self.serialize(row)['has_html']]
             # Small batches avoid SQLite's parameter limit on large galleries.
             for offset in range(0, len(ids), 500):
@@ -1981,7 +1978,7 @@ class Monitor:
             "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
             "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
             "model": "r.model",
-            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', '+8 hours')",
+            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
         }.get(group_by)
         with self.db() as db:
             if selection_only:
@@ -2000,7 +1997,7 @@ class Monitor:
             item["group_key"] = ((item.get("node_name") or "历史节点") if group_by == "node" else
                                   (item.get("group_name") or "单个模型 / 历史记录") if group_by == "loop_group" else
                                   item.get("model") if group_by == "model" else
-                                  time.strftime("%Y-%m-%d", time.gmtime(item["started"] + 8 * 3600)) if group_by == "date" else None)
+                                  time.strftime("%Y-%m-%d", time.localtime(item["started"])) if group_by == "date" else None)
         return dict(items=items,total=total,page=page,pages=pages,group_by=group_by,
                     **({"accounts": accounts} if include_account else {}))
 
@@ -2406,7 +2403,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/admin/runs/delete":
                 return self.send(self.server.monitor.delete_runs(values.get("ids"), account=values.get("account", "all")))
             if self.path == "/api/admin/runs/cleanup":
-                return self.send(self.server.monitor.cleanup_empty_runs(account=values.get("account", "all")))
+                return self.send(self.server.monitor.cleanup_empty_runs())
             favorite = re.fullmatch(r"/api/admin/runs/([1-9]\d{0,17})/favorite", self.path)
             if favorite:
                 return self.send(self.server.monitor.set_favorite(int(favorite[1]), values.get("favorite")))

@@ -37,8 +37,9 @@ class PublicCleanupTests(unittest.TestCase):
 
     def test_only_finished_previewless_records_removed_and_stats_unchanged(self):
         removed = {self.seed(status=status, output='no image') for status in ('error','cancelled','success','passed','invalid')}
-        kept = {self.seed(status='running'), self.seed(status='queued'), self.seed(favorite=True),
-                self.seed(output=HTML), self.seed(svg=SVG), self.seed(library=SVG),
+        removed.add(self.seed(favorite=True))
+        kept = {self.seed(status='running'), self.seed(status='queued'),
+                self.seed(output=HTML, favorite=True), self.seed(svg=SVG), self.seed(library=SVG, favorite=True),
                 self.seed(tests={'legacy':{'output':HTML}})}
         with self.monitor.db() as db:
             config = json.loads(db.execute('SELECT value FROM settings WHERE id=1').fetchone()[0])
@@ -54,19 +55,18 @@ class PublicCleanupTests(unittest.TestCase):
         self.assertEqual(self.monitor.settings()['consecutive_failures'], 1)
         self.assertEqual(self.monitor.cleanup_empty_runs(), {'ids':[], 'deleted':0})
 
-    def test_account_scope_and_invalid_scope(self):
+    def test_cleanup_covers_all_accounts_including_unattributed_history(self):
         a = self.seed()
         b = self.seed(account='acct-bbbbbbbbbbbb')
-        with self.assertRaises(ValueError):
-            self.monitor.cleanup_empty_runs('bad-scope')
-        self.assertEqual(self.monitor.cleanup_empty_runs(ACCOUNT), {'ids':[a], 'deleted':1})
+        legacy = self.seed(account='')
+        self.assertEqual(set(self.monitor.cleanup_empty_runs()['ids']), {a, b, legacy})
         with self.monitor.db() as db:
-            self.assertIsNotNone(db.execute('SELECT id FROM runs WHERE id=?', (b,)).fetchone())
+            self.assertEqual(db.execute('SELECT count(*) FROM runs').fetchone()[0], 0)
 
-    def test_final_server_check_preserves_newly_favorited_and_completed_output(self):
-        favorite, complete = self.seed(), self.seed()
-        self.monitor.set_favorite(favorite, True)
+    def test_final_server_check_preserves_active_and_newly_completed_output(self):
+        active, complete = self.seed(), self.seed()
         with self.monitor.db() as db:
+            db.execute("UPDATE runs SET status='running' WHERE id=?", (active,))
             db.execute('UPDATE runs SET output=? WHERE id=?', (HTML, complete))
         self.assertEqual(self.monitor.cleanup_empty_runs()['deleted'], 0)
 
@@ -81,6 +81,7 @@ class PublicCleanupTests(unittest.TestCase):
     def test_cleanup_http_requires_auth_and_same_origin(self):
         self.monitor.setup_password('test-password')
         rid = self.seed()
+        other = self.seed(account='acct-bbbbbbbbbbbb')
         http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         http.monitor = self.monitor
         thread = threading.Thread(target=http.serve_forever)
@@ -102,7 +103,9 @@ class PublicCleanupTests(unittest.TestCase):
                 post('/api/admin/runs/cleanup', {}, 'https://other.example')
             self.assertEqual(denied.exception.code, 403)
             with post('/api/admin/runs/cleanup', {'account':ACCOUNT}) as response:
-                self.assertEqual(json.load(response), {'ids':[rid], 'deleted':1})
+                result = json.load(response)
+                self.assertEqual(set(result['ids']), {rid, other})
+                self.assertEqual(result['deleted'], 2, 'Old-page account filters cannot limit cleanup')
         finally:
             http.shutdown()
             thread.join(3)

@@ -17,7 +17,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     let identity='', nextIdentity='a', accountReads=0, modelReads=0, accountGate, modelGate, authenticated=true, cleanupCalls=0;
     let modelError=false;
     const makeRun = (id, changes={}) => ({id,started:Date.now()/1000-10,finished:Date.now()/1000,status:'error',source:'scheduled',model:'fixture',effort:'low',protocol:'codex',has_html:false,has_svg:false,favorite:false,...changes});
-    let runs = [makeRun(3), makeRun(2,{favorite:true}), makeRun(1,{status:'success',has_html:true})];
+    let runs = [makeRun(4,{account_fingerprint:'acct-bbbbbbbbbbbb'}), makeRun(3), makeRun(2,{favorite:true,has_html:true}), makeRun(1,{status:'success',has_html:true})];
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       assert.equal(url.origin, 'http://pelican.test');
@@ -47,9 +47,9 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
       if (url.pathname==='/api/admin/runs/cleanup') {
         cleanupCalls++;
         assert.equal(req.method(),'POST');
-        assert.deepEqual(req.postDataJSON(), {account:'acct-aaaaaaaaaaaa'});
-        runs=runs.filter(run=>run.id!==3);
-        return reply({deleted:1,ids:[3]});
+        assert.deepEqual(req.postDataJSON(), {});
+        runs=runs.filter(run=>![3,4].includes(run.id));
+        return reply({deleted:2,ids:[3,4]});
       }
       errors.push('Unexpected API '+url.pathname); return reply({},404);
     });
@@ -92,8 +92,9 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.waitForFunction(()=>!document.querySelector('#account-filter').disabled);
     await page.locator('[data-select-run="3"]').check();
     await page.locator('#cleanup-empty-runs').click();
-    await page.waitForFunction(()=>document.querySelector('#operation-message').textContent.includes('已清理 1 条'));
+    await page.waitForFunction(()=>document.querySelector('#operation-message').textContent.includes('已清理 2 条'));
     assert.equal(await page.locator('[data-select-run="3"]').count(),0);
+    assert.equal(await page.locator('[data-select-run="4"]').count(),0);
     assert.match(await page.locator('#gallery').innerText(),/#2/);
     assert.match(await page.locator('#gallery').innerText(),/#1/);
     assert.match(await page.locator('#selected-run-count').innerText(),/已选 0 项/);
@@ -108,6 +109,6 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.waitForFunction(()=>document.querySelector('#cleanup-empty-runs').hidden);
     assert.equal(await page.locator('#gallery-testing-controls').isVisible(),false);
     assert.deepEqual(errors,[]);
-    console.log('PASS: public sync, cancel/retry, failure, no scanning, admin sync, scoped cleanup, refresh, auth and mobile layout.');
+    console.log('PASS: public sync, cancel/retry, failure, no scanning, admin sync, cross-account cleanup, refresh, auth and mobile layout.');
   } finally { releases.forEach(g=>g.release()); await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
