@@ -17,7 +17,7 @@ async function api(path, body, options = {}) {
   const data = await response.json().catch(() => ({error:`服务返回异常响应（HTTP ${response.status}）`}));
   if (!response.ok) throw new Error(data.error || '操作失败');
   if (body !== undefined) PelicanLive.invalidate();
-  return data;
+  return PelicanLive.rememberTimes(data);
 }
 function updateDatabaseState() {
   $('database-reset').disabled = !PelicanLive.fresh() || busy || Boolean(testingState?.running || testingState?.preparing || testingState?.stopping);
@@ -31,7 +31,7 @@ async function action(fn) {
 }
 const labels = {success:'请求成功', error:'请求失败', cancelled:'手动取消', running:'生成中', queued:'排队中'};
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const dateTime = value => value ? new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value*1000)) : '—';
+const dateTime = value => PelicanLive.date(value);
 function historyQuery(page = historyPage) {
   return new URLSearchParams({page, status:$('history-status').value, account:$('history-account').value,
     model:$('history-model').value, group:$('history-group').value, period:$('history-period').value, favorite:$('history-favorite').value, search:$('history-search').value.trim()});
@@ -256,7 +256,7 @@ async function refreshAccount(manual = false) {
     const status = await api(manual ? '/api/admin/codex/sync' : '/api/admin/codex/account', manual ? {} : undefined, {signal:AbortSignal.timeout(30000)});
     codexFingerprint = status.account_fingerprint || '';
     if (status.logged_in) {
-      const checked = new Date(status.checked_at * 1000).toLocaleString('zh-CN', {hour12:false});
+      const checked = PelicanLive.date(status.checked_at, true);
       $('account-status').textContent = `上次手动同步：${status.account_label || codexFingerprint} · ${checked}；切换账号后请手动同步。`;
     } else {
       $('account-status').textContent = status.message || '尚未同步账号，请手动同步。';

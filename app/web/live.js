@@ -1,6 +1,28 @@
 // Both pages render fresh server snapshots. Cross-tab messages only invalidate;
 // they never carry a guessed state or replace a response from the server.
 window.PelicanLive = (() => {
+  const localTimes = new Map();
+  function rememberTimes(value) {
+    if (!value || typeof value !== 'object') return value;
+    for (const [key, label] of Object.entries(value.local_times || {})) {
+      if (/^\d+$/.test(key) && typeof label === 'string' && /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/.test(label)) {
+        localTimes.delete(key);
+        localTimes.set(key, label);
+      }
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== 'local_times') rememberTimes(child);
+    }
+    // Bound memory when paging through years of history in a long-lived tab.
+    while (localTimes.size > 20000) localTimes.delete(localTimes.keys().next().value);
+    return value;
+  }
+  function date(seconds, full = false) {
+    if (!seconds) return '—';
+    const label = localTimes.get(String(Math.trunc(Number(seconds))));
+    // Never silently use a browser timezone when talking to an older server.
+    return label ? (full ? label : label.slice(5, 16)) : '时间待同步';
+  }
   let snapshot, connected = false, receivedAt = 0, revision = 0;
   let pending, controller, timer, channel;
   let failures = 0;
@@ -79,6 +101,7 @@ window.PelicanLive = (() => {
         const value = await response.json();
         if (version !== revision) return;
         if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
+        rememberTimes(value);
         snapshot = value; connected = true; receivedAt = performance.now(); failures = 0;
         void presence();
         // A broken rendering callback is not a network disconnection.
@@ -122,6 +145,8 @@ window.PelicanLive = (() => {
   addEventListener('pageshow', () => { pageLeaving=false; lastPresence=-Infinity; invalidate(false); });
   addEventListener('visibilitychange', () => { if (!document.hidden) invalidate(false); });
   return {
+    date,
+    rememberTimes,
     start(state, error) { listeners.push({state, error}); void refresh(); },
     invalidate,
     accountChanged,

@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const labels = {success:'请求成功', error:'请求失败', cancelled:'手动取消', queued:'排队中', running:'生成中'};
 const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const date = (seconds, full = false) => seconds ? new Intl.DateTimeFormat('zh-CN', { ...(full ? {year:'numeric'} : {}), month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(seconds * 1000)) : '—';
+const date = (seconds, full = false) => PelicanLive.date(seconds, full);
 let state, records = [], galleryPage = 1, galleryPages = 1, galleryTotal = 0, polling = false, guestBusy = false, deleteBusy = false, selectionBusy = false, testingBusy = false, adminAuthenticated = false, pendingDeleteIds = [], detailSequence = 0, latestDisplayedRun = null;
 let liveRecordSignature = '', displayedRecordSignature = null, galleryRefreshPromise, queuedGalleryPage = null, galleryRetryTimer = null, guestPolling = false;
 let groupSelecting = false;
@@ -78,7 +78,7 @@ async function api(path, body, options = {}) {
       throw error;
     }
     if (body !== undefined) PelicanLive.invalidate();
-    return await (path.endsWith('/svg') ? response.blob() : response.json());
+    return path.endsWith('/svg') ? await response.blob() : PelicanLive.rememberTimes(await response.json());
   } catch (error) {
     if (controller?.signal.aborted && !options.signal?.aborted) throw new Error('读取超时，请手动重试');
     throw error;

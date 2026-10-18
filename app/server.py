@@ -110,6 +110,36 @@ def guest_filename(result):
     return run_filename(result)
 
 
+def with_local_times(value):
+    """Attach display labels from this computer; keep all epoch values intact.
+
+    Browser timezone overrides must not change the calendar shown by this local
+    tool. Convert each instant separately so winter/history uses its own DST rule.
+    """
+    if isinstance(value, list):
+        return [with_local_times(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {key: with_local_times(item) for key, item in value.items()}
+    stamps = [value.get(key) for key in ('started', 'finished', 'submitted', 'created', 'checked_at', 'next_run', 'server_time')]
+    now = value.get('server_time')
+    if isinstance(now, (int, float)) and math.isfinite(now) and now > 0:
+        # The public timeline uses 48 half-hour buckets, including empty ones.
+        end = (int(now // 1800) + 1) * 1800
+        stamps.extend(range(end - 86400, end, 1800))
+    labels = {}
+    for stamp in stamps:
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or stamp <= 0:
+            continue
+        try:
+            labels[str(int(stamp))] = time.strftime('%Y/%m/%d %H:%M:%S', time.localtime(stamp))
+        except (OverflowError, OSError, ValueError):
+            continue
+    if labels:
+        result['local_times'] = labels
+    return result
+
+
 def mask_url(value):
     if value == "codex://local":
         return "本机 Codex · ChatGPT 登录"
@@ -2076,7 +2106,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, data, content_type="application/json; charset=utf-8", status=200, svg=False, download_name=None, preview=False, auth_cookie=None, attachment=False):
         if not isinstance(data, bytes):
-            data = json.dumps(data, ensure_ascii=False).encode()
+            data = json.dumps(with_local_times(data), ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
