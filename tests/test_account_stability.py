@@ -107,6 +107,34 @@ class AccountSchedulingTests(unittest.TestCase):
         with patch('server.login_status', return_value=account):
             return self.monitor.sync_codex_account()
 
+    def test_sync_updates_only_matching_personal_account_history_labels(self):
+        old_label = 'fi***@example.com · ' + ACCOUNT['account_fingerprint'][5:]
+        other = runner.account_status({'type':'chatgpt', 'email':'second@example.com'})
+        records = [
+            ('codex', ACCOUNT['account_fingerprint'], old_label),
+            ('codex', other['account_fingerprint'], other['account_label']),
+            ('codex', 'acct-aaaaaaaaaaaa', '旧工作区 aaaaaaaaaaaa（未区分个人账号）'),
+            ('responses', ACCOUNT['account_fingerprint'], 'API 节点'),
+        ]
+        with self.monitor.db() as db:
+            for protocol, fingerprint, label in records:
+                db.execute("INSERT INTO runs(started,finished,status,source,model,base_url,effort,protocol,scene,nonce,prompt,account_fingerprint,account_label) VALUES (1,2,'success','manual','fixture','codex://local','low',?,'','','prompt',?,?)",
+                           (protocol, fingerprint, label))
+        before = self.monitor.stats()
+        def stored_labels():
+            with self.monitor.db() as db:
+                return [row[0] for row in db.execute('SELECT account_label FROM runs ORDER BY id')]
+        original = [record[2] for record in records]
+        self.sync(dict(ACCOUNT, logged_in=False))
+        self.assertEqual(stored_labels(), original)
+        self.sync(dict(ACCOUNT, identity_version=1))
+        self.assertEqual(stored_labels(), original)
+        self.sync()
+        self.assertEqual(stored_labels(), [ACCOUNT['account_label'], *original[1:]])
+        self.assertTrue(stored_labels()[0].startswith('fixtu***@example.com'))
+        self.assertEqual(self.monitor.stats(), before)
+        self.assertNotIn('account_label', self.monitor.runs()[0])
+
     def test_manual_and_scheduled_generation_use_snapshot_without_queries(self):
         self.sync()
         with patch('server.login_status', side_effect=AssertionError('unexpected account read')), \

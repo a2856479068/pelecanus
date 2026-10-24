@@ -172,7 +172,7 @@ def account_status(account):
     # Use the CLI-resolved personal identity, never a workspace or a token.
     fingerprint = _account_fingerprint('chatgpt-person-v2:' + email)
     local, domain = email.rsplit('@', 1)
-    masked = local[:min(2, max(1, len(local)-1))] + '***@' + domain
+    masked = local[:min(5, max(1, len(local)-1))] + '***@' + domain
     return dict(base, logged_in=True, mode='chatgpt', message='已读取 Codex 当前个人账号',
                 account_fingerprint=fingerprint, account_email_masked=masked,
                 account_label=f'{masked} · {fingerprint[5:]}', plan_type=account.get('planType'))

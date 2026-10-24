@@ -1096,6 +1096,11 @@ class Monitor:
                 if self.stopped.is_set() or revision != self.account_revision:
                     raise ValueError('同步期间页面已退出，请重新打开后手动同步账号')
                 db.execute("UPDATE codex_sync SET account=?,models='[]' WHERE id=1", (json.dumps(status),))
+                if (status.get('logged_in') and status.get('identity_version') == 2
+                        and status.get('account_fingerprint') and status.get('account_label')):
+                    # Refresh display text only for this verified personal identity.
+                    db.execute("UPDATE runs SET account_label=? WHERE protocol='codex' AND account_fingerprint=?",
+                               (status['account_label'], status['account_fingerprint']))
                 config = self.settings()
                 if status.get('logged_in') and not config['enabled']:
                     config['pause_reason'] = '账号已同步，生成仍暂停；请手动开始'
