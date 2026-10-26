@@ -1987,7 +1987,9 @@ class Monitor:
             values[key] not in options for key, options in allowed.items()
         ):
             raise ValueError("画廊分页或筛选参数无效")
-        clauses, args = [], []
+        # Keep cancellations in history, but exclude them from gallery pages,
+        # totals and cross-page selection (including requests from older UIs).
+        clauses, args = ["r.status != 'cancelled'"], []
         if favorite != "all":
             clauses.append("r.favorite=?")
             args.append(int(favorite == "yes"))

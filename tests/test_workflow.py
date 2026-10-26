@@ -349,6 +349,43 @@ print(json.dumps({'type':'turn.completed','usage':{}}))
             self.assertFalse(restarted.settings()['enabled'])
             self.assertEqual(restarted.settings()['interval_seconds'],300)
 
+    def test_gallery_excludes_cancelled_from_pages_filters_and_selection(self):
+        visible = self.seed(13)
+        cancelled = self.seed(15, status='cancelled')
+        self.monitor.set_favorite(cancelled[0], True)
+        before = self.monitor.stats()
+        for group_by in ('none', 'node', 'loop_group', 'model', 'date'):
+            with self.subTest(group_by=group_by):
+                first = self.monitor.gallery(group_by=group_by)
+                last = self.monitor.gallery(page=99, group_by=group_by)
+                self.assertEqual((first['total'], first['pages'], len(first['items'])), (13, 2, 12))
+                self.assertEqual((last['page'], len(last['items'])), (2, 1))
+                self.assertEqual({r['id'] for r in first['items'] + last['items']}, set(visible))
+        self.assertEqual(self.monitor.gallery(selection_only=True)['ids'], visible[::-1])
+        for filters in ({'status':'cancelled'}, {'favorite':'yes'}):
+            self.assertEqual(self.monitor.gallery(**filters)['items'], [])
+            self.assertEqual(self.monitor.gallery(selection_only=True, **filters)['ids'], [])
+        self.assertEqual(self.monitor.history(status='cancelled')['total'], len(cancelled))
+        self.assertEqual(self.monitor.stats(), before)
+
+    def test_manual_stop_removes_card_but_preserves_history_after_restart(self):
+        failed = self.seed(status='error')[0]
+        for stop_all in (False, True):
+            with self.subTest(stop_all=stop_all):
+                active = self.seed(status='running')[0]
+                self.assertIn(active, [r['id'] for r in self.monitor.gallery()['items']])
+                if stop_all:
+                    self.monitor.stop_testing()
+                else:
+                    self.monitor.stop_run(active)
+                self.assertEqual([r['id'] for r in self.monitor.gallery()['items']], [failed])
+                self.assertEqual(self.monitor.history(status='cancelled')['items'][0]['id'], active)
+                self.assertEqual(self.monitor.state()['timeline'][0]['status'], 'cancelled')
+        restarted = Monitor(self.folder.name)
+        self.assertEqual(restarted.gallery()['total'], 1)
+        self.assertEqual(restarted.history(status='cancelled')['total'], 2)
+        self.assertEqual((restarted.stats()['failed'], restarted.stats()['cancelled']), (1, 2))
+
     def test_request_rate_survives_artwork_deletion_and_excludes_cancellations(self):
         successful = self.seed(2)
         failed = self.seed(status='error')

@@ -40,7 +40,7 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
         if (url.pathname==='/api/guest/results') { if(f.guests) await f.guests.promise; return reply([]); }
         if (url.pathname==='/api/runs') {
           f.reads++; f.active++; f.maxActive=Math.max(f.maxActive,f.active);
-          const items=structuredClone(f.items), hold=f.hold;
+          const items=structuredClone(f.items).filter(run=>run.status!=='cancelled'), hold=f.hold;
           if(hold) { f.hold=null; await hold.promise; }
           try {
             if(f.failures>0) { f.failures--; return await reply({error:'fixture read failure'},503); }
@@ -72,6 +72,13 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     await waitFinished(f.page);
     await check(f,'completion appears while guest and login-status reads are stalled');
     guestGate.release(); authGate.release();
+
+    f=await fixture(); await waitRunning(f.page);
+    assert.equal(await f.page.locator('#filter option[value="cancelled"]').count(),0);
+    f.items=[run(405,'cancelled')];
+    await f.page.waitForFunction(()=>document.getElementById('model-status').textContent==='手动取消');
+    await f.page.locator('#gallery [data-run="405"]').waitFor({state:'detached'});
+    await check(f,'manually cancelled card disappears automatically while timeline retains status');
 
     f=await fixture(); await waitRunning(f.page);
     f.failures=1; f.items=[run(405,'success')];
