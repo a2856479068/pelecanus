@@ -2526,7 +2526,7 @@ def open_public_page(host, port):
 
 def main():
     os.umask(0o077)
-    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8765"))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "18765"))
     token = os.environ.get("ADMIN_TOKEN", "")
     directory = Path(os.environ.get("DATA_DIR", str(ROOT / "data")))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)

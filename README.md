@@ -26,13 +26,13 @@ codex login status
 首次安装依赖（Windows PowerShell）：
 
 ```powershell
-git clone --branch codex/pelican-finish-interval-account-filter https://github.com/a2856479068/pelecanus.git
+git clone https://github.com/a2856479068/pelecanus.git
 cd pelecanus
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r app\requirements.txt
 ```
 
-之后双击 `start.bat` 即可启动；也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。本机服务启动成功后会使用默认浏览器自动打开公开画廊 <http://127.0.0.1:8765/>，直接运行 `app/server.py` 也一样；启动失败或重复启动不会弹出页面。通过画廊进入 <http://127.0.0.1:8765/admin>，首次设置管理密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
+之后双击 `start.bat` 即可启动；也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。本机服务启动成功后会使用默认浏览器自动打开公开画廊 <http://127.0.0.1:18765/>，直接运行 `app/server.py` 也一样；启动失败或重复启动不会弹出页面。通过画廊进入 <http://127.0.0.1:18765/admin>，首次设置管理密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
 
 Windows 可运行 `build-exe.ps1` 构建单文件 `dist/PelicanWatch.exe`，程序图标使用网站鹈鹕 SVG favicon 对应的多尺寸 ICO。需要先安装 PyInstaller（`python -m pip install pyinstaller`），并单独安装、登录 Codex CLI；EXE 不包含 Codex CLI、登录凭据、数据库或图片。把 EXE 放在项目的 `dist` 目录运行时，会沿用 `app/data/monitor.sqlite3` 中的管理员密码和节点配置。EXE 单独放到其他目录时，数据存于 `%LOCALAPPDATA%\PelicanWatch\data`；首次使用需设置管理密码。运行后会打开浏览器，控制台窗口关闭即停止服务。
 
@@ -97,7 +97,7 @@ npx zeabur@latest auth login
 npx zeabur@latest template deploy -f zeabur/template.yaml
 ```
 
-命令会提示填写 `ADMIN_TOKEN`（管理密码，6–256 字符）和 `PUBLIC_DOMAIN`（访问域名）。部署完成后打开 `https://<你的域名>/admin` 登录，再按[配置节点](#配置节点)完成设置。Zeabur 在入口处终止 TLS，不需要另外架反向代理。
+命令会提示填写 `ADMIN_TOKEN`（管理密码，6–256 字符）和 `PUBLIC_DOMAIN`（访问域名）。部署完成后打开 `https://<你的域名>/admin` 登录，再按[配置循环组](#配置循环组)完成设置。Zeabur 在入口处终止 TLS，不需要另外架反向代理。
 
 想让别人也能一键部署，可执行 `npx zeabur@latest template create -f zeabur/template.yaml` 发布模板，再到 [Zeabur Dashboard](https://dash.zeabur.com/account) 的 Template 页签复制部署按钮代码。按钮只能由模板作者生成。
 
@@ -141,7 +141,7 @@ docker run -d \
 其端口会绑定到 `127.0.0.1`；托管平台请使用上方的根目录 `Dockerfile`。Windows 用户请使用 Linux 容器。
 
 ```sh
-git clone --branch codex/pelican-finish-interval-account-filter https://github.com/a2856479068/pelecanus.git
+git clone https://github.com/a2856479068/pelecanus.git
 cd pelecanus
 ```
 
@@ -197,7 +197,7 @@ python -m pip install -r requirements.txt  # 当前无第三方运行依赖
 python server.py
 ```
 
-访问 <http://127.0.0.1:8765/admin> 初始化管理密码，然后配置节点。本地数据默认写入 `app/data/`。
+访问 <http://127.0.0.1:18765/admin> 初始化管理密码，然后配置节点。本地数据默认写入 `app/data/`。
 
 ## 可选 GIF 导出依赖
 
@@ -214,7 +214,7 @@ Windows 可直接使用已安装的 Edge / Chrome；其他环境运行 `python -
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | 监听地址；容器内为 `0.0.0.0` |
-| `PORT` | `8765` | 服务端口 |
+| `PORT` | `18765`（容器内 `8765`） | 服务端口 |
 | `PELICAN_OPEN_BROWSER` | `1` | 本机监听 `127.0.0.1` / `localhost` 时启动后自动打开公开页；直接运行 `app/server.py` 时设为 `0` 可关闭，`start.bat` / `start.ps1` 会按本地启动约定强制启用 |
 | `DATA_DIR` | `app/data`（容器内 `/data`） | 数据库与实例锁目录 |
 | `ADMIN_TOKEN` | 空 | 仅首次初始化管理密码，不是 API Key 或会话令牌 |

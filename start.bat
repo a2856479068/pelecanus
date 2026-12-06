@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0" || goto :start_failed
 
-if not defined PORT set "PORT=8765"
+if not defined PORT set "PORT=18765"
 set "PELICAN_OPEN_BROWSER=1"
 echo Pelican Watch: http://127.0.0.1:%PORT%/
 echo Admin: http://127.0.0.1:%PORT%/admin
