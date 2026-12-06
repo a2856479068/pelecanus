@@ -2,6 +2,8 @@
 /*
 !/.gitignore
 !/README.md
+!/AGENTS.md
+!/CLAUDE.md
 !/build-exe.ps1
 !/LICENSE
 !/compose.yaml

@@ -3,7 +3,7 @@ kind: Template
 metadata:
   name: Manxue AI
 spec:
-  description: 自托管的模型接口观察站，通过 SVG 动画生成和逻辑题检测记录模型表现
+  description: 自托管的模型接口观察站，通过 SVG 动画生成记录模型表现
   icon: https://raw.githubusercontent.com/fishxcode/pelecanus/main/app/web/favicon.svg
   tags:
     - AI
@@ -20,7 +20,7 @@ spec:
     - key: ADMIN_TOKEN
       type: PASSWORD
       name: 管理密码
-      description: 必填，12–256 个字符。留空服务将无法启动。仅用于首次初始化，之后改这里不会改掉已保存的密码。
+      description: 必填，6–256 个字符。留空服务将无法启动。仅用于首次初始化，之后改这里不会改掉已保存的密码。
     - key: PUBLIC_DOMAIN
       type: DOMAIN
       name: 访问域名

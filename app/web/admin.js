@@ -64,7 +64,7 @@ async function refreshCodex(forceRefresh = false) {
       return;
     }
     if (previousFingerprint !== codexFingerprint) applyCodexModels([]);
-    const checked = result.checked_at ? ` · ${new Date(result.checked_at * 1000).toLocaleString('zh-CN', {hour12:false})} 手动同步` : '';
+    const checked = result.checked_at ? ` · ${PelicanLive.date(result.checked_at, true)} 手动同步` : '';
     accountSummary = `上次同步账号 · ${result.account_label || codexFingerprint}${checked}`;
     $('codex-status').textContent = accountSummary + (forceRefresh ? ' · 正在同步模型…' : ' · 正在加载已保存的模型…');
     const query = new URLSearchParams({account:codexFingerprint});
@@ -338,7 +338,7 @@ async function api(path, body, options = {}) {
   const data = await response.json().catch(() => ({error:`服务返回异常响应（HTTP ${response.status}），请刷新后重试`}));
   if (!response.ok) { const error = new Error(data.error || '操作失败'); error.code = data.error_code; throw error; }
   if (body !== undefined) PelicanLive.invalidate();
-  return data;
+  return PelicanLive.rememberTimes(data);
   } catch (error) {
     if (controller.signal.aborted && !options.signal?.aborted) throw new Error('读取超时，请手动刷新重试');
     throw error;
@@ -392,7 +392,7 @@ function renderNodes() {
   if (signature === nodeSignature) return;
   nodeSignature = signature;
   const running = nodes.some(n => n.last_run?.status === 'running');
-  $('node-list').innerHTML = filtered.length ? filtered.map(n => `<article class="node-row ${n.active ? 'active-node' : ''}"><label class="node-select"><input type="checkbox" data-select="${n.id}" ${selectedNodes.has(n.id) ? 'checked' : ''} ${busy || !n.enabled || !n.has_key ? 'disabled' : ''}> 选择</label><div class="node-info"><h3>${escapeHTML(n.name)} ${n.active ? '<span class="badge success">当前节点</span>' : ''} ${!n.enabled ? '<span class="badge neutral">已停用</span>' : ''}</h3><p>${escapeHTML(n.base_url)} · ${escapeHTML(n.model)} · ${escapeHTML(n.effort)} · ${n.protocol === 'codex' ? 'Codex · ChatGPT 登录' : n.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</p><p>凭据：${escapeHTML(n.api_key_masked)}</p></div><div class="node-actions"><button class="button secondary" type="button" data-edit="${n.id}" ${busy ? 'disabled' : ''}>编辑</button><button class="button secondary" type="button" data-copy="${n.id}" ${busy ? 'disabled' : ''}>复制</button><button class="button secondary" type="button" data-toggle="${n.id}" ${busy || (n.active && n.enabled) ? 'disabled' : ''}>${n.enabled ? '停用' : '启用'}</button><button class="button secondary" type="button" data-activate="${n.id}" ${busy || n.active || !n.enabled || !n.has_key ? 'disabled' : ''}>${n.active ? '使用中' : '设为当前'}</button><button class="button primary" type="button" data-test="${n.id}" ${busy || running || !n.enabled || !n.has_key ? 'disabled' : ''}>生成一次</button></div><div class="node-result">${n.last_run ? `<span class="badge ${escapeHTML(n.last_run.status)}">${labels[n.last_run.status] || '尚未检测'}</span><span>最近一轮 #${n.last_run.id} · ${new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(n.last_run.started*1000))}</span><a href="/?run=${n.last_run.id}" target="_blank" rel="noopener">查看结果 ↗</a>${n.last_run.error ? `<p>${escapeHTML(n.last_run.error)}</p>` : ''}` : '<span>尚未检测</span>'}</div></article>`).join('') : '<p class="filter-empty">没有符合当前筛选条件的节点。</p>';
+  $('node-list').innerHTML = filtered.length ? filtered.map(n => `<article class="node-row ${n.active ? 'active-node' : ''}"><label class="node-select"><input type="checkbox" data-select="${n.id}" ${selectedNodes.has(n.id) ? 'checked' : ''} ${busy || !n.enabled || !n.has_key ? 'disabled' : ''}> 选择</label><div class="node-info"><h3>${escapeHTML(n.name)} ${n.active ? '<span class="badge success">当前节点</span>' : ''} ${!n.enabled ? '<span class="badge neutral">已停用</span>' : ''}</h3><p>${escapeHTML(n.base_url)} · ${escapeHTML(n.model)} · ${escapeHTML(n.effort)} · ${n.protocol === 'codex' ? 'Codex · ChatGPT 登录' : n.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</p><p>凭据：${escapeHTML(n.api_key_masked)}</p></div><div class="node-actions"><button class="button secondary" type="button" data-edit="${n.id}" ${busy ? 'disabled' : ''}>编辑</button><button class="button secondary" type="button" data-copy="${n.id}" ${busy ? 'disabled' : ''}>复制</button><button class="button secondary" type="button" data-toggle="${n.id}" ${busy || (n.active && n.enabled) ? 'disabled' : ''}>${n.enabled ? '停用' : '启用'}</button><button class="button secondary" type="button" data-activate="${n.id}" ${busy || n.active || !n.enabled || !n.has_key ? 'disabled' : ''}>${n.active ? '使用中' : '设为当前'}</button><button class="button primary" type="button" data-test="${n.id}" ${busy || running || !n.enabled || !n.has_key ? 'disabled' : ''}>生成一次</button></div><div class="node-result">${n.last_run ? `<span class="badge ${escapeHTML(n.last_run.status)}">${labels[n.last_run.status] || '尚未检测'}</span><span>最近一轮 #${n.last_run.id} · ${dateTime(n.last_run.started)}</span><a href="/?run=${n.last_run.id}" target="_blank" rel="noopener">查看结果 ↗</a>${n.last_run.error ? `<p>${escapeHTML(n.last_run.error)}</p>` : ''}` : '<span>尚未检测</span>'}</div></article>`).join('') : '<p class="filter-empty">没有符合当前筛选条件的节点。</p>';
   $('selected-node-count').textContent = `已选 ${selectedNodes.size} 个`;
   $('bulk-run').disabled = busy || !selectedNodes.size;
   updateQuickRunButton();
@@ -403,7 +403,7 @@ function renderNodes() {
   $('select-all-nodes').indeterminate = selectedVisible > 0 && selectedVisible < selectable.length;
 }
 async function refreshNodes() { nodes = await api('/api/admin/nodes'); renderNodes(); }
-const dateTime = value => value ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value*1000)) : '—';
+const dateTime = value => PelicanLive.date(value);
 function recordDuration(run) {
   if (!run.started || (!run.finished && run.status !== 'running')) return '—';
   const end = run.finished || PelicanLive.now();

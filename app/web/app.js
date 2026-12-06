@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const labels = {success:'请求成功', error:'请求失败', cancelled:'手动取消', queued:'排队中', running:'生成中'};
 const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const date = (seconds, full = false) => seconds ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', ...(full ? {year:'numeric'} : {}), month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(seconds * 1000)) : '—';
+const date = (seconds, full = false) => PelicanLive.date(seconds, full);
 let state, records = [], galleryPage = 1, galleryPages = 1, galleryTotal = 0, polling = false, guestBusy = false, deleteBusy = false, selectionBusy = false, testingBusy = false, adminAuthenticated = false, pendingDeleteIds = [], detailSequence = 0, latestDisplayedRun = null;
 let liveRecordSignature = '', displayedRecordSignature = null, galleryRefreshPromise, queuedGalleryPage = null, galleryRetryTimer = null, guestPolling = false;
 let groupSelecting = false;
@@ -78,7 +78,7 @@ async function api(path, body, options = {}) {
       throw error;
     }
     if (body !== undefined) PelicanLive.invalidate();
-    return await (path.endsWith('/svg') ? response.blob() : response.json());
+    return path.endsWith('/svg') ? await response.blob() : PelicanLive.rememberTimes(await response.json());
   } catch (error) {
     if (controller?.signal.aborted && !options.signal?.aborted) throw new Error('读取超时，请手动重试');
     throw error;
@@ -339,14 +339,12 @@ addEventListener('pelican-account-changed', () => {
 
 $('cleanup-empty-runs').addEventListener('click', async () => {
   if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
-  // Account scope is explicit; other gallery filters do not hide empty records
-  // from cleanup. The server decides eligibility again inside one transaction.
-  const account = $('account-filter').value;
+  // Cleanup spans all accounts and filters; eligibility is rechecked atomically.
   deleteBusy = true;
   updateSelectionControls();
   $('cleanup-empty-runs').textContent = '正在清理…';
   try {
-    const result = await deleteApi('/api/admin/runs/cleanup', {account});
+    const result = await deleteApi('/api/admin/runs/cleanup', {});
     const removed = new Set(result.ids);
     result.ids.forEach(id => selectedRuns.delete(id));
     pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
@@ -355,7 +353,7 @@ $('cleanup-empty-runs').addEventListener('click', async () => {
       if ($('detail-dialog').open) $('detail-dialog').close();
     }
     await refresh(galleryPage);
-    operationMessage(result.deleted ? `已清理 ${result.deleted} 条无画面记录，请求统计保持不变。` : '没有可清理的无画面记录。');
+    operationMessage(result.deleted ? `已清理 ${result.deleted} 条无画面记录（所有账号），请求统计保持不变。` : '所有账号均没有可清理的无画面记录。');
   } catch (error) {
     if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
     operationMessage(error.message, true);

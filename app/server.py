@@ -100,14 +100,44 @@ def record_value(record, key, default=None):
 
 def run_filename(record):
     started = record_value(record, "started") or record_value(record, "submitted") or record_value(record, "created") or 0
-    # Match the gallery's UTC+8 display, even when the server runs in UTC.
-    stamp = time.strftime("%m%d-%H%M%S", time.gmtime(float(started) + 8 * 3600))
+    # Follow this computer's timezone, including the offset at the request date.
+    stamp = time.strftime("%m%d-%H%M%S", time.localtime(float(started)))
     model = re.sub(r"^gpt-(?=\d)", "gpt", filename_slug(record_value(record, "model"), "model"), flags=re.I)
     return f"{model}-{stamp}.svg"
 
 
 def guest_filename(result):
     return run_filename(result)
+
+
+def with_local_times(value):
+    """Attach display labels from this computer; keep all epoch values intact.
+
+    Browser timezone overrides must not change the calendar shown by this local
+    tool. Convert each instant separately so winter/history uses its own DST rule.
+    """
+    if isinstance(value, list):
+        return [with_local_times(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {key: with_local_times(item) for key, item in value.items()}
+    stamps = [value.get(key) for key in ('started', 'finished', 'submitted', 'created', 'checked_at', 'next_run', 'server_time')]
+    now = value.get('server_time')
+    if isinstance(now, (int, float)) and math.isfinite(now) and now > 0:
+        # The public timeline uses 48 half-hour buckets, including empty ones.
+        end = (int(now // 1800) + 1) * 1800
+        stamps.extend(range(end - 86400, end, 1800))
+    labels = {}
+    for stamp in stamps:
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or stamp <= 0:
+            continue
+        try:
+            labels[str(int(stamp))] = time.strftime('%Y/%m/%d %H:%M:%S', time.localtime(stamp))
+        except (OverflowError, OSError, ValueError):
+            continue
+    if labels:
+        result['local_times'] = labels
+    return result
 
 
 def mask_url(value):
@@ -1066,6 +1096,11 @@ class Monitor:
                 if self.stopped.is_set() or revision != self.account_revision:
                     raise ValueError('同步期间页面已退出，请重新打开后手动同步账号')
                 db.execute("UPDATE codex_sync SET account=?,models='[]' WHERE id=1", (json.dumps(status),))
+                if (status.get('logged_in') and status.get('identity_version') == 2
+                        and status.get('account_fingerprint') and status.get('account_label')):
+                    # Refresh display text only for this verified personal identity.
+                    db.execute("UPDATE runs SET account_label=? WHERE protocol='codex' AND account_fingerprint=?",
+                               (status['account_label'], status['account_fingerprint']))
                 config = self.settings()
                 if status.get('logged_in') and not config['enabled']:
                     config['pause_reason'] = '账号已同步，生成仍暂停；请手动开始'
@@ -1888,18 +1923,15 @@ class Monitor:
             db.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
         return {"deleted": len(run_ids)}
 
-    def cleanup_empty_runs(self, account="all"):
-        """Remove finished records without a preview, preserving the outcome ledger."""
-        account_clause, account_args = account_filter(account)
-        where = " WHERE r.favorite=0 AND r.status IN ('success','passed','invalid','error','cancelled')"
+    def cleanup_empty_runs(self):
+        """Clear previewless records across all accounts, keeping active work and statistics."""
+        where = " WHERE r.status NOT IN ('running','queued')"
         where += " AND length(COALESCE(i.svg,''))=0 AND length(COALESCE(r.svg,''))=0"
-        if account_clause:
-            where += " AND " + account_clause
         with self.lock, self.db() as db:
-            # Selection and deletion share the transaction/worker lock: a newly
-            # completed or favorited work cannot disappear between the two.
+            # Selection and deletion share the transaction/worker lock, so a
+            # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = [row['id'] for row in db.execute(RUN_SELECT + where, account_args)
+            ids = [row['id'] for row in db.execute(RUN_SELECT + where)
                    if not self.serialize(row)['has_html']]
             # Small batches avoid SQLite's parameter limit on large galleries.
             for offset in range(0, len(ids), 500):
@@ -1955,7 +1987,9 @@ class Monitor:
             values[key] not in options for key, options in allowed.items()
         ):
             raise ValueError("画廊分页或筛选参数无效")
-        clauses, args = [], []
+        # Keep cancellations in history, but exclude them from gallery pages,
+        # totals and cross-page selection (including requests from older UIs).
+        clauses, args = ["r.status != 'cancelled'"], []
         if favorite != "all":
             clauses.append("r.favorite=?")
             args.append(int(favorite == "yes"))
@@ -1981,7 +2015,7 @@ class Monitor:
             "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
             "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
             "model": "r.model",
-            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', '+8 hours')",
+            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
         }.get(group_by)
         with self.db() as db:
             if selection_only:
@@ -2000,7 +2034,7 @@ class Monitor:
             item["group_key"] = ((item.get("node_name") or "历史节点") if group_by == "node" else
                                   (item.get("group_name") or "单个模型 / 历史记录") if group_by == "loop_group" else
                                   item.get("model") if group_by == "model" else
-                                  time.strftime("%Y-%m-%d", time.gmtime(item["started"] + 8 * 3600)) if group_by == "date" else None)
+                                  time.strftime("%Y-%m-%d", time.localtime(item["started"])) if group_by == "date" else None)
         return dict(items=items,total=total,page=page,pages=pages,group_by=group_by,
                     **({"accounts": accounts} if include_account else {}))
 
@@ -2079,7 +2113,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, data, content_type="application/json; charset=utf-8", status=200, svg=False, download_name=None, preview=False, auth_cookie=None, attachment=False):
         if not isinstance(data, bytes):
-            data = json.dumps(data, ensure_ascii=False).encode()
+            data = json.dumps(with_local_times(data), ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -2406,7 +2440,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/admin/runs/delete":
                 return self.send(self.server.monitor.delete_runs(values.get("ids"), account=values.get("account", "all")))
             if self.path == "/api/admin/runs/cleanup":
-                return self.send(self.server.monitor.cleanup_empty_runs(account=values.get("account", "all")))
+                return self.send(self.server.monitor.cleanup_empty_runs())
             favorite = re.fullmatch(r"/api/admin/runs/([1-9]\d{0,17})/favorite", self.path)
             if favorite:
                 return self.send(self.server.monitor.set_favorite(int(favorite[1]), values.get("favorite")))
@@ -2492,7 +2526,7 @@ def open_public_page(host, port):
 
 def main():
     os.umask(0o077)
-    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8765"))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "18765"))
     token = os.environ.get("ADMIN_TOKEN", "")
     directory = Path(os.environ.get("DATA_DIR", str(ROOT / "data")))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)

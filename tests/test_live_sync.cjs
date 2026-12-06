@@ -46,6 +46,21 @@ function harness({managed=false,beacon=true,stream=false,serverStream=stream}={}
   return {live,start,requests,states,errors,log,flush,advance,handlers,posts,beacons,streams,context};
 }
 
+test('calendar labels come only from the server, including cached history and later corrections',()=>{
+  const {live}=harness();
+  const stamp=1792316640.123;
+  assert.equal(live.date(stamp),'时间待同步');
+  const value={items:[{started:stamp,local_times:{1792316640:'2026/10/18 02:44:00'}}]};
+  assert.equal(live.rememberTimes(value),value);
+  assert.equal(live.date(stamp),'10/18 02:44');
+  assert.equal(live.date(stamp,true),'2026/10/18 02:44:00');
+  live.rememberTimes({local_times:{1792316640:'bad label',1:'2026/01/17 20:08:00'}});
+  assert.equal(live.date(stamp),'10/18 02:44');
+  live.rememberTimes({local_times:{1792316640:'2026/10/18 03:44:00'}});
+  assert.equal(live.date(stamp),'10/18 03:44');
+  assert.equal(live.date(null),'—');
+});
+
 test('persistent presence connection survives background timers and native reconnects',async()=>{
   const h=harness({managed:true,stream:true});h.start();h.requests[0].resolve();await h.flush();
   assert.equal(h.streams.length,1);assert.equal(h.posts.length,0);

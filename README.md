@@ -26,23 +26,23 @@ codex login status
 首次安装依赖（Windows PowerShell）：
 
 ```powershell
-git clone --branch codex/pelican-finish-interval-account-filter https://github.com/a2856479068/pelecanus.git
+git clone https://github.com/a2856479068/pelecanus.git
 cd pelecanus
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r app\requirements.txt
 ```
 
-之后双击 `start.bat` 即可启动；也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。本机服务启动成功后会使用默认浏览器自动打开公开画廊 <http://127.0.0.1:8765/>，直接运行 `app/server.py` 也一样；启动失败或重复启动不会弹出页面。通过画廊进入 <http://127.0.0.1:8765/admin>，首次设置管理密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
+之后双击 `start.bat` 即可启动；也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。本机服务启动成功后会使用默认浏览器自动打开公开画廊 <http://127.0.0.1:18765/>，直接运行 `app/server.py` 也一样；启动失败或重复启动不会弹出页面。通过画廊进入 <http://127.0.0.1:18765/admin>，首次设置管理密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
 
 Windows 可运行 `build-exe.ps1` 构建单文件 `dist/PelicanWatch.exe`，程序图标使用网站鹈鹕 SVG favicon 对应的多尺寸 ICO。需要先安装 PyInstaller（`python -m pip install pyinstaller`），并单独安装、登录 Codex CLI；EXE 不包含 Codex CLI、登录凭据、数据库或图片。把 EXE 放在项目的 `dist` 目录运行时，会沿用 `app/data/monitor.sqlite3` 中的管理员密码和节点配置。EXE 单独放到其他目录时，数据存于 `%LOCALAPPDATA%\PelicanWatch\data`；首次使用需设置管理密码。运行后会打开浏览器，控制台窗口关闭即停止服务。
 
-下载文件统一使用 `模型简称-MMDD-HHMMSS.svg`，例如 `gpt6-sol-0924-164501.svg`；时间与页面一致，使用 UTC+8 的请求开始时间。HTML 使用相同名称，仅扩展名为 `.html`；访客结果也使用同一规则。图片没有单独的文件夹：本机保存在 `app/data/monitor.sqlite3`，Docker 保存在持久卷的 `/data/monitor.sqlite3`。SVG 位于 `image_library` 图片库（旧版 `runs.svg` 也可能保留副本），生成的 HTML 与原始输出位于 `runs` 表。删除作品会删除这些内容与对应记录；`run_outcomes` 仅保留请求编号、时间和结果用于计算最近 24 小时成功率，手动取消不计入成功率分母。迁移前已经删除且没有备份的请求结果无法追溯。可选 Docker 方式仍使用原项目的 `docker compose up -d --build`；容器无法直接复用宿主机的 ChatGPT 登录缓存，适合继续配置兼容 API 节点。
+下载文件统一使用 `模型简称-MMDD-HHMMSS.svg`，例如 `gpt6-sol-0924-164501.svg`；使用运行程序的电脑本地时区格式化请求开始时间；网页时间也由运行程序的电脑格式化，不受浏览器时区覆盖影响；每条历史记录使用当时的夏令时规则。更新此逻辑后需重启 Python 服务并刷新页面。按日期分组也使用服务所在电脑的本地日期，原始时间戳及耗时不变。HTML 使用相同名称，仅扩展名为 `.html`；访客结果也使用同一规则。图片没有单独的文件夹：本机保存在 `app/data/monitor.sqlite3`，Docker 保存在持久卷的 `/data/monitor.sqlite3`。SVG 位于 `image_library` 图片库（旧版 `runs.svg` 也可能保留副本），生成的 HTML 与原始输出位于 `runs` 表。删除作品会删除这些内容与对应记录；`run_outcomes` 仅保留请求编号、时间和结果用于计算最近 24 小时成功率，手动取消不计入成功率分母。迁移前已经删除且没有备份的请求结果无法追溯。可选 Docker 方式仍使用原项目的 `docker compose up -d --build`；容器无法直接复用宿主机的 ChatGPT 登录缓存，适合继续配置兼容 API 节点。
 
 自托管的模型接口观察站，通过固定的鹈鹕 SVG 任务记录模型的请求结果与生成内容。支持 OpenAI 兼容的 Responses 和 Chat Completions 协议，提供公开画廊、历史时间线、后台节点管理和访客独立测试。
 
 ## 功能
 
-- **公开页账号同步与清理**：登录管理后，可在公开页右侧点击“同步账号与模型”；同步结束仍保持暂停，由用户手动开始。只在点击时读取 Codex，其他已打开的管理页读取这次保存的结果，不重复扫描账号。画廊提供“一键清理无画面”，按账号筛选范围跨页清理，其他筛选条件不限制清理范围；仅删除已结束且既无 SVG 也无可预览 HTML 的记录，保留收藏、生成中、排队及有预览的作品。请求统计、连续失败计数保持不变。
+- **公开页账号同步与清理**：登录管理后，可在公开页右侧点击“同步账号与模型”；同步结束仍保持暂停，由用户手动开始。只在点击时读取 Codex，其他已打开的管理页读取这次保存的结果，不重复扫描账号。画廊提供“一键清理无画面”，跨账号、跨页清理，不受任何筛选条件限制；清理既无 SVG 也无可预览 HTML 的记录（包括收藏的空记录），保留生成中、排队及有预览的作品。请求统计、连续失败计数保持不变。
 
 - **统一循环组**：不再区分单个模型和循环组；一组可以只放一个模型。每行绑定模型与思考强度，每组独立设置 1–86400 秒间隔。只有当前选中组按行顺序循环，最后一个完成后回到第一个；其他启用组只供选择。暂停并等待当前任务收尾后，可在公开页或后台切组，两页实时同步，切换不会自动开始。修改、停用或删除当前组也需先暂停；历史作品保留。
 - **单图生成**：每次从独立新会话开始，使用后台已保存的提示词生成一个作品；默认是 SVG 鹈鹕骑行 HTML 动画。仅请求成功或失败会影响状态，画面由用户在画廊人工判断。
@@ -97,7 +97,7 @@ npx zeabur@latest auth login
 npx zeabur@latest template deploy -f zeabur/template.yaml
 ```
 
-命令会提示填写 `ADMIN_TOKEN`（管理密码，6–256 字符）和 `PUBLIC_DOMAIN`（访问域名）。部署完成后打开 `https://<你的域名>/admin` 登录，再按[配置节点](#配置节点)完成设置。Zeabur 在入口处终止 TLS，不需要另外架反向代理。
+命令会提示填写 `ADMIN_TOKEN`（管理密码，6–256 字符）和 `PUBLIC_DOMAIN`（访问域名）。部署完成后打开 `https://<你的域名>/admin` 登录，再按[配置循环组](#配置循环组)完成设置。Zeabur 在入口处终止 TLS，不需要另外架反向代理。
 
 想让别人也能一键部署，可执行 `npx zeabur@latest template create -f zeabur/template.yaml` 发布模板，再到 [Zeabur Dashboard](https://dash.zeabur.com/account) 的 Template 页签复制部署按钮代码。按钮只能由模板作者生成。
 
@@ -141,7 +141,7 @@ docker run -d \
 其端口会绑定到 `127.0.0.1`；托管平台请使用上方的根目录 `Dockerfile`。Windows 用户请使用 Linux 容器。
 
 ```sh
-git clone --branch codex/pelican-finish-interval-account-filter https://github.com/a2856479068/pelecanus.git
+git clone https://github.com/a2856479068/pelecanus.git
 cd pelecanus
 ```
 
@@ -197,7 +197,7 @@ python -m pip install -r requirements.txt  # 当前无第三方运行依赖
 python server.py
 ```
 
-访问 <http://127.0.0.1:8765/admin> 初始化管理密码，然后配置节点。本地数据默认写入 `app/data/`。
+访问 <http://127.0.0.1:18765/admin> 初始化管理密码，然后配置节点。本地数据默认写入 `app/data/`。
 
 ## 可选 GIF 导出依赖
 
@@ -214,7 +214,7 @@ Windows 可直接使用已安装的 Edge / Chrome；其他环境运行 `python -
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | 监听地址；容器内为 `0.0.0.0` |
-| `PORT` | `8765` | 服务端口 |
+| `PORT` | `18765`（容器内 `8765`） | 服务端口 |
 | `PELICAN_OPEN_BROWSER` | `1` | 本机监听 `127.0.0.1` / `localhost` 时启动后自动打开公开页；直接运行 `app/server.py` 时设为 `0` 可关闭，`start.bat` / `start.ps1` 会按本地启动约定强制启用 |
 | `DATA_DIR` | `app/data`（容器内 `/data`） | 数据库与实例锁目录 |
 | `ADMIN_TOKEN` | 空 | 仅首次初始化管理密码，不是 API Key 或会话令牌 |
