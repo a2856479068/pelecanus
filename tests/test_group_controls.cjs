@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '../app/web');
-const output = path.join(__dirname, '../.runtime/group-scheduling');
+const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pelican-')), 'group-scheduling');
 
 (async () => {
   const browser = await chromium.launch({headless:true, ...(process.env.PELICAN_TEST_BROWSER ? {executablePath:process.env.PELICAN_TEST_BROWSER} : {})});
@@ -220,7 +220,7 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
       return '<!doctype html>'+copy.outerHTML;
     });
     fs.writeFileSync(path.join(preview,'index.html'),html);
-    for(const name of ['style.css','favicon.svg']) fs.copyFileSync(path.join(root,name),path.join(preview,name));
+    for(const name of ['style.css','ui.css','favicon.svg']) fs.copyFileSync(path.join(root,name),path.join(preview,name));
     await admin.setViewportSize({width:390,height:844});
     await admin.locator('#loop-group-form').screenshot({path:path.join(output,'mobile-editor.png'),timeout:15000});
     assert.equal(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No editor mobile overflow');
@@ -229,6 +229,7 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
       'Admin navigation fits a narrow phone without horizontal scrolling');
     await gallery.bringToFront();
     await gallery.setViewportSize({width:390,height:844});
+    await gallery.locator('#controls-toggle').click();
     await gallery.locator('aside .settings-panel').first().screenshot({path:path.join(output,'mobile-controls.png')});
     assert.equal(await gallery.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No mobile overflow');
     delete config.group_schedule_version;

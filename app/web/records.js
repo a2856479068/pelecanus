@@ -69,6 +69,8 @@ function updateHistorySelection() {
   $('history-delete').textContent = selectedHistory.size ? `删除所选（${selectedHistory.size}）` : '删除所选';
   const elsewhere = selectedHistory.size - here;
   $('history-selection').textContent = `已选 ${selectedHistory.size} 项${elsewhere > 0 ? `（其他页 ${elsewhere} 项）` : ''}`;
+  $('history-total').textContent = historyTotal + ' 条';
+  document.querySelector('.gallery-pagination').hidden = historyPages <= 1;
   $('history-page').textContent = `第 ${historyPage} / ${historyPages} 页 · 共 ${historyTotal} 条 · 每页 20 条`;
   $('history-previous').disabled = blocked || historyPage <= 1;
   $('history-next').disabled = blocked || historyPage >= historyPages;
@@ -84,13 +86,15 @@ function updateHistorySelection() {
 }
 function renderRunMonitor() {
   const active = testingState?.timeline.find(run => run.id === testingState.running);
-  const summary = testingState?.stopping ? '正在停止测试…' : testingState?.preparing ? '正在准备生成…' : active ? `正在生成 #${active.id} · ${active.model} · ${active.effort}` : testingState?.settings.enabled ? '等待下一轮测试' : testingState?.settings.pause_reason || '测试已暂停';
+  const summary = testingState?.stopping ? '正在停止测试…' : testingState?.preparing ? '正在准备生成…' : active ? `正在生成 #${active.id} · ${active.model} · ${active.effort}` : testingState?.settings.enabled ? '等待下一轮测试' : testingState?.settings.pause_reason || '生成已暂停';
   const queued = testingState?.queued_runs ?? testingState?.queued_nodes?.length ?? 0;
   $('admin-run-progress').textContent = PelicanLive.fresh() ? summary + (active ? ` · 已耗时 ${recordDuration(active)}` : '') + (queued ? ` · 排队 ${queued} 项` : '') : '服务未连接，任务状态待确认';
+  $('admin-run-progress').hidden = Boolean(PelicanLive.fresh() && !active && !queued && !testingState?.settings.enabled && !testingState?.preparing && !testingState?.stopping && !summary.includes('失败'));
   const statsKey = JSON.stringify(runStats);
   if ($('admin-stats').dataset.signature !== statsKey) {
     $('admin-stats').dataset.signature = statsKey;
     const statItems = runStats ? [['请求成功率',runStats.rate === null ? '—' : `${runStats.rate}%`],['请求总数（成功 + 失败）',runStats.total],['请求成功',runStats.success],['请求失败',runStats.failed],['手动取消（不计入）',runStats.cancelled],['生成中 / 排队（不计入）',runStats.running]] : [];
+    $('short-stats').textContent = runStats ? `成功 ${runStats.success} / ${runStats.total} · 失败 ${runStats.failed}` : '等待同步';
     $('admin-stats').innerHTML = statItems.map(([name,value]) => `<div><span>${name}</span><strong>${value}</strong></div>`).join('');
   }
   const signature = JSON.stringify([runHistory, codexFingerprint]);
@@ -100,7 +104,36 @@ function renderRunMonitor() {
       const account = run.protocol !== 'codex' ? 'API 节点' : run.account_label || '账号未记录';
       const current = run.account_fingerprint && run.account_fingerprint === codexFingerprint;
       const inProgress = ['running','queued'].includes(run.status);
-      return `<tr><td data-label="记录"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td><td data-label="账号"><span class="record-account">${escapeHTML(account)}</span>${current ? '<small class="current-account">已同步账号</small>' : ''}${run.protocol === 'codex' && !run.account_fingerprint ? '<small>无法追溯账号</small>' : ''}</td><td data-label="模型"><b>${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${run.protocol === 'codex' ? '本机 Codex' : run.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</small></td><td data-label="来源"><span>${escapeHTML(run.group_name || '历史配置')}</span><small>${({manual:'手动测试',scheduled:'定时测试',retry:'失败重试'})[run.source] || '历史记录'} · ${escapeHTML(run.node_name || '历史节点')}</small></td><td data-label="结果"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span><small data-live-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}</td><td data-label="操作"><span class="record-assets">${[run.has_html ? 'HTML' : '', run.has_svg ? 'SVG' : ''].filter(Boolean).join(' · ') || (inProgress ? '等待输出' : '无可预览作品')}</span><div class="record-actions"><a class="button secondary" href="/?run=${run.id}" target="_blank" rel="noopener">查看输出 ↗</a>${run.status === 'error' ? `<button class="button secondary" type="button" data-retry="${run.id}">重试</button>` : ''}${run.has_svg ? `<a class="button secondary" href="/api/runs/${run.id}/svg?download=1" download="${escapeHTML(run.filename)}" title="脚本动画请用浏览器单独打开 SVG；图片预览可能不播放动画">下载 SVG ↓</a><button class="button secondary" type="button" data-gif-run="${run.id}">下载 GIF（微信）↓</button>` : ''}${!inProgress ? `<button class="button secondary favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}">${run.favorite ? '★ 取消收藏' : '☆ 收藏'}</button><button class="button secondary delete-art-button" type="button" data-delete-run="${run.id}" ${run.favorite ? 'disabled' : ''}>${run.favorite ? '已收藏 · 不可删除' : '删除'}</button>` : ''}</div></td></tr>`;
+      const provider = run.protocol === 'codex' ? '本机 Codex' : run.protocol === 'responses' ? 'Responses' : 'Chat Completions';
+      const source = ({manual:'手动测试', scheduled:'定时测试', retry:'失败重试'})[run.source] || '历史记录';
+      const group = escapeHTML(run.group_name || '历史配置');
+      const identity = escapeHTML(account);
+      const favorite = !inProgress ? `<button class="button favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" aria-label="${run.favorite ? '取消收藏' : '收藏'}记录 #${run.id}">${run.favorite ? '★' : '☆'}</button>` : '';
+      const actions = inProgress ? '' : `<details class="dropdown">
+        <summary class="button" aria-label="记录 #${run.id} 更多操作">•••</summary>
+        <div data-menu>
+          ${run.has_svg ? `<a class="button" href="/api/runs/${run.id}/svg?download=1" download="${escapeHTML(run.filename)}" title="脚本动画请用浏览器单独打开 SVG">下载 SVG</a>
+          <button class="button" data-gif-run="${run.id}">下载 GIF（微信）</button>` : ''}
+          <button class="button delete-art-button" data-delete-run="${run.id}" ${run.favorite ? 'disabled' : ''}>${run.favorite ? '已收藏 · 不可删除' : '删除记录'}</button>
+        </div>
+      </details>`;
+      return `<tr>
+        <td class="record-id"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td>
+        <td class="record-owner">${identity}${current ? '<small>已同步账号</small>' : ''}${run.protocol === 'codex' && !run.account_fingerprint ? '<small>无法追溯账号</small>' : ''}</td>
+        <td class="record-model"><b>${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
+        <td class="record-source">${group}<small>${source} · ${escapeHTML(run.node_name || '历史节点')}</small></td>
+        <td class="record-result"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span>
+          <small data-live-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>
+          ${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}
+        </td>
+        <td class="record-tools"><div class="record-actions">
+          <a class="button" href="/?run=${run.id}" target="_blank" rel="noopener">查看输出 ↗</a>
+          ${run.status === 'error' ? `<button class="button" data-retry="${run.id}" title="将发起一次新请求">重试</button>` : ''}
+          ${favorite}${actions}
+          <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">详情</button>
+        </div>
+        <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
+      </tr>`;
     }).join('')}</tbody></table>` : '<div class="history-empty">没有符合筛选条件的生成记录。</div>';
   }
   updateHistorySelection();
@@ -119,6 +152,7 @@ async function refreshRuns(page = historyPage) {
     historyOptions('history-model', [{value:'all',label:'全部模型'}, ...fresh.models.map(model => ({value:model,label:model}))]);
     historyOptions('history-group', [{value:'all',label:'全部循环组'}, {value:'single',label:'未分组的历史记录'}, ...fresh.groups.map(group => ({value:group,label:group}))]);
     runHistory.filter(run => run.favorite || ['running','queued'].includes(run.status)).forEach(run => selectedHistory.delete(run.id));
+    PelicanUI.renderFilters();
     renderRunMonitor(); updateDatabaseState();
   } finally {
     if (sequence === historySequence) { historyLoading = false; updateHistorySelection(); }
@@ -230,6 +264,7 @@ $('admin-run-history').addEventListener('click', async event => {
   if (deleteButton) return deleteHistory([Number(deleteButton.dataset.deleteRun)]);
   const button = event.target.closest('[data-retry]');
   if (!button || busy) return;
+  if (!confirm(`重试 #${button.dataset.retry} 会发起新的生成请求并消耗额度，确认继续？`)) return;
   action(async () => {
     const result = await api(`/api/admin/runs/${button.dataset.retry}/retry`, {});
     await refreshRuns();
@@ -263,7 +298,7 @@ async function refreshAccount(manual = false) {
       $('account-status').textContent = `上次手动同步：${status.account_label || codexFingerprint} · ${checked}；切换账号后请手动同步。`;
     } else {
       $('account-status').textContent = status.message || '尚未同步账号，请手动同步。';
-      historyMessage(status.message || '当前账号待确认，请手动刷新', true);
+      if (manual) historyMessage(status.message || '当前账号待确认，请手动刷新', true);
     }
   } catch {
     codexFingerprint = '';
@@ -292,7 +327,7 @@ PelicanLive.start(value => {
   const entering = !authenticated;
   authenticated = true;
   $('records-content').hidden = false; $('logout').hidden = false;
-  $('records-sync').textContent = '已连接 · 每秒同步生成进度';
+  $('records-sync').textContent = '已连接';
   applyServerState(value);
   if (entering) void refreshAccount();
   const signature = PelicanLive.timelineKey(value);

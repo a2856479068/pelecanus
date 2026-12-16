@@ -36,6 +36,7 @@
 !/app/web/gallery.js
 !/app/web/live.js
 !/app/web/admin.js
+!/app/web/groups.js
 !/app/web/records.js
 !/app/web/privacy.js
 !/app/web/previews.js
