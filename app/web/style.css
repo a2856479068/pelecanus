@@ -219,6 +219,12 @@
   .shared-settings-heading { gap:12px; align-items:flex-start; }
   .shared-settings-heading .button { padding-inline:10px; font-size:11px; }
 }
+@media(max-width:750px) {
+  :is(.group-admin, .records-page) .topbar {
+    height:auto; min-height:63px; padding-block:10px; gap:10px; flex-wrap:wrap;
+  }
+  :is(.group-admin, .records-page) .topbar .action-buttons { max-width:100%; flex-wrap:wrap; }
+}
 @media(hover:none), (prefers-reduced-motion:reduce) {
   .group-workspace .button:hover:not(:disabled), .group-workspace .button:active:not(:disabled) { transform:none; }
 }

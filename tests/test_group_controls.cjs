@@ -224,6 +224,9 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
     await admin.setViewportSize({width:390,height:844});
     await admin.locator('#loop-group-form').screenshot({path:path.join(output,'mobile-editor.png'),timeout:15000});
     assert.equal(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No editor mobile overflow');
+    await admin.setViewportSize({width:320,height:740});
+    assert.ok(await admin.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),
+      'Admin navigation fits a narrow phone without horizontal scrolling');
     await gallery.bringToFront();
     await gallery.setViewportSize({width:390,height:844});
     await gallery.locator('aside .settings-panel').first().screenshot({path:path.join(output,'mobile-controls.png')});
