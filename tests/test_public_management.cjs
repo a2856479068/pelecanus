@@ -94,6 +94,9 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.locator('#batch-mode').click();
     await page.locator('[data-select-run="3"]').check();
     await page.locator('details.maintenance summary').click();
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.locator('#cleanup-empty-runs').click();
+    assert.equal(cleanupCalls,0,'Cancelling cleanup must leave all accounts untouched');
     page.once('dialog', dialog => { assert.match(dialog.message(), /所有账号/); return dialog.accept(); });
     await page.locator('#cleanup-empty-runs').click();
     await page.waitForFunction(()=>document.querySelector('#operation-message').textContent.includes('已清理 2 条'));

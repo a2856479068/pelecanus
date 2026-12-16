@@ -147,6 +147,12 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await admin.locator('#new-loop-group').click();
     assert.equal(await admin.locator('[data-group-repeat]').inputValue(),'1','New members default to one');
     await admin.locator('#loop-group-name').fill('单模型测试组');
+    await admin.locator('#group-search').fill('模型对比');
+    assert.equal(await admin.locator('.loop-group-card:visible').count(),1);
+    admin.once('dialog', dialog => dialog.dismiss());
+    await admin.locator('[data-edit-group="2"]').click();
+    assert.equal(await admin.locator('#loop-group-name').inputValue(),'单模型测试组','Dismiss preserves the draft');
+    await admin.locator('#group-search').fill('');
     await admin.locator('#loop-group-interval').fill('8');
     await admin.locator('[data-group-model]').selectOption('gpt-6-astra');
     await admin.locator('[data-group-effort]').selectOption('high');

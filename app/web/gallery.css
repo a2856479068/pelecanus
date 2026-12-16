@@ -4,7 +4,7 @@
 #refresh span:first-child {font-size:19px;line-height:1}
 .monitor-panel {
   background:linear-gradient(110deg,#193e35,#235345);color:white;border-radius:16px;
-  padding:18px 24px 14px;box-shadow:0 4px 12px #13372d0c;
+  padding:16px 24px 12px;box-shadow:0 4px 12px #13372d0c;
 }
 .summary {display:grid;grid-template-columns:minmax(220px,1fr) minmax(535px,1.6fr);align-items:center;gap:24px}
 .monitor-label,.stats article>span,.model-info p,.timeline-axis,.legend,#timeline-summary,.schedule-row,#monitor-more p {
@@ -32,8 +32,15 @@
 .monitor-toggle[aria-expanded=true]::after {content:" −"}
 .timeline {display:grid;gap:clamp(2px,.35vw,5px);margin-bottom:6px}
 .timeline button {border-radius:4px;height:26px;min-width:0;transition:opacity .15s}
-.timeline button:hover {box-shadow:0 0 0 2px white}
+.timeline button:hover,.monitor-panel:has(#monitor-more:not([hidden])) .timeline [tabindex="0"] {box-shadow:0 0 0 2px white}
 .monitor-panel :focus-visible {outline-color:#ffdfa5}
+@media(max-width:365px) {
+  .monitor-toggle span {display:none}
+  .timeline-head .legend {gap:4px}
+  .timeline-head .legend i {width:6px;height:6px;margin-right:2px}
+  .timeline-head .monitor-toggle::after {content:"+"}
+  .timeline-head .monitor-toggle[aria-expanded=true]::after {content:"−"}
+}
 .timeline .empty,.legend .empty {background:#ffffff2b}
 .timeline .success,.legend .success {background:#92d9b4}
 .timeline .running,.legend .running {background:#8cc9f1}
@@ -130,10 +137,17 @@ aside a {font-size:13px}
   aside {grid-area:1/2}
   #controls-toggle {display:none}
 }
+@container artwork (min-width:1000px) {
+  .authenticated .filter-options[open]:not(:modal) {grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@container artwork (width < 1000px) {
+  .authenticated .filter-options[open]:not(:modal) {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 @container artwork (width < 976px) {.gallery {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container artwork (width < 728px) {
   .gallery {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .gallery-head .tools {gap:6px}
+  .gallery-head select {max-width:124px}
   .card-body {padding:10px}
   .card-top {gap:4px}
   .card-top .badge {padding:2px 5px}
@@ -150,6 +164,8 @@ aside a {font-size:13px}
   .card-top .badge::before {display:none}
   .card-group {display:none}
   .card-actions .favorite-button {font-size:12px}
+  .card-actions .favorite-button[aria-pressed=true] {font-size:0}
+  .card-actions .favorite-button[aria-pressed=true]::after {content:"★ 已收藏";font-size:12px}
   .card-body h3 {font-size:14px}
   .card-actions {gap:0;justify-content:space-between;padding-top:3px}
   .card-actions .button {padding:4px;border:none;min-width:44px}
@@ -175,7 +191,7 @@ aside a {font-size:13px}
   .page-head .button,aside .button {font-size:13px;padding-inline:10px}
   #refresh {min-width:44px}
   #refresh span+span {display:none}
-  .monitor-panel {padding:12px 14px;border-radius:12px}
+  .monitor-panel {padding:11px 14px;border-radius:12px}
   .model-info {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
   .model-info h2 {grid-area:1/1;font-size:17px;margin:0}
   .monitor-label {grid-area:1/2;align-self:center;font-size:0}
@@ -186,16 +202,20 @@ aside a {font-size:13px}
   .stats small {font-size:12px;margin-left:1px}
   .meter {display:none}
   .timeline-head {gap:4px;justify-content:space-between;margin:0}
-  .monitor-toggle {min-height:40px}
   .timeline {gap:2px}
-  .timeline button {height:20px;border-radius:2px}
-  .legend {display:none}
-  .monitor-panel:has(#monitor-more:not([hidden])) .legend {display:flex;order:3;flex-basis:100%;margin-bottom:8px}
+  .timeline button {border-radius:2px}
+  .timeline-head h3 {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .legend {margin:0;gap:6px;font-size:12px}
+  .legend i {width:7px;height:7px;margin-right:3px}
+  .legend span {white-space:nowrap}
+  .monitor-toggle {min-height:44px}
+  .timeline button {height:18px}
   .schedule-row {display:flex;gap:8px}
+  .schedule-row #frequency {display:inline;margin:0}
   #monitor-more .tools {display:grid;grid-template-columns:1fr 1fr}
   #slot-picker {grid-column:1/-1;max-width:none}
   aside .settings-panel {padding:8px 12px}
-  .layout {gap:10px;margin-top:12px}
+  .layout {gap:10px;margin-top:10px}
   .monitor-panel {margin-top:12px}
   .login-link {display:none}
   .summary {gap:8px}

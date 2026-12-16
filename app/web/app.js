@@ -92,15 +92,19 @@ function cleanRunIds(ids) {
 }
 function renderAuthState() {
   document.body.classList.toggle('authenticated', adminAuthenticated);
-  if (!adminAuthenticated && document.body.classList.contains('selecting')) $('batch-mode').click();
+  if (!adminAuthenticated && document.body.classList.contains('selecting')) {
+    selectedRuns.clear();
+    $('batch-mode').disabled = false;
+    $('batch-mode').click();
+  }
   $('gallery-logout').hidden = !adminAuthenticated;
-  $('gallery-auth-state').textContent = adminAuthenticated ? '已登录管理 · 收藏作品不可删除' : '管理登录后可收藏和删除';
+  $('gallery-auth-state').textContent = adminAuthenticated ? '批量选择会跳过收藏和进行中的作品' : '管理登录后可收藏和删除';
   $('account-filter').closest('label').hidden = !adminAuthenticated;
   if (!adminAuthenticated) {
     accountSyncController?.abort();
     $('gallery-account-status').textContent = '';
     if ($('account-filter').value !== 'all') selectedRuns.clear();
-    $('account-filter').replaceChildren(new Option('全部账号 / 接入方式', 'all'));
+    $('account-filter').replaceChildren(new Option('全部账号', 'all'));
     records.forEach(run => { delete run.account_label; delete run.account_fingerprint; });
   }
   PelicanUI.renderFilters();
@@ -110,7 +114,7 @@ function renderAuthState() {
 function renderAccountFilter(accounts = []) {
   if (!adminAuthenticated) return;
   const select = $('account-filter'), current = select.value, label = select.selectedOptions[0]?.textContent;
-  const options = [new Option('全部账号 / 接入方式', 'all'),
+  const options = [new Option('全部账号', 'all'),
     ...accounts.map(account => new Option(`${account.label}（${account.count} 条）`, account.value)),
     new Option('账号未记录', 'unknown'), new Option('API 节点', 'api')];
   if (!options.some(option => option.value === current)) options.push(new Option(label || '该账号暂无作品', current));
@@ -204,6 +208,7 @@ async function confirmDelete(event) {
 }
 function selectableRun(run) { return !run.favorite && run.status !== 'running' && run.status !== 'queued'; }
 function updateSelectionControls() {
+  $('batch-mode').disabled = selectionBusy || deleteBusy;
   $('cleanup-empty-runs').hidden = !adminAuthenticated;
   $('cleanup-empty-runs').disabled = deleteBusy || selectionBusy || favoriteBusy.size > 0;
   document.querySelectorAll('.gallery-filters select').forEach(select => select.disabled = polling || deleteBusy || selectionBusy);
@@ -277,7 +282,9 @@ function renderTestingControls() {
   $('gallery-stop').classList.toggle('primary', Boolean(active));
   $('gallery-start').classList.toggle('primary', !active && !needsAccount);
   const running = state?.timeline.find(run => run.id === state.running);
-  $('gallery-test-state').textContent = offline ? '服务未连接，状态待确认' : state?.stopping ? '正在暂停…' : state?.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}` : state?.settings.enabled ? '循环已开启，等待下一轮' : state?.settings.pause_reason || '生成已暂停';
+  const pause = state?.settings.pause_reason;
+  const reason = needsAccount && !pause?.includes('失败') ? '已暂停，请先同步账号与模型。' : pause;
+  $('gallery-test-state').textContent = offline ? '服务未连接，状态待确认' : state?.stopping ? '正在暂停…' : state?.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}` : state?.settings.enabled ? '循环已开启，等待下一轮' : reason || '生成已暂停';
   const select = $('gallery-current-group'), groups = state?.groups || [];
   const signature = JSON.stringify(groups);
   if (select.dataset.signature !== signature) {
@@ -418,7 +425,7 @@ function renderState() {
   $('model-status').textContent = currentRunning ? '生成中' : latest ? labels[latest.status] : '尚无记录';
   $('last-run').textContent = latest ? date(latest.started) : '尚无记录';
   $('last-duration').textContent = latest ? formatDuration(latest) : '尚无记录';
-  $('next-run').textContent = config.enabled ? (config.next_run == null ? '生成结束后计时' : date(config.next_run)) : '尚未启用';
+  $('next-run').textContent = config.enabled ? (config.next_run == null ? '生成结束后计时' : date(config.next_run)) : '已暂停';
   $('schedule-note').textContent = config.enabled ? `每张生成结束后等待 ${PelicanLive.interval(config.interval_seconds)}` : '站点自动生成已暂停';
   const queued = state.queued_nodes || [];
   const queueStatus = $('queue-status');
@@ -426,7 +433,7 @@ function renderState() {
   queueStatus.textContent = queued.length ? `本轮待生成 ${state.queued_runs ?? queued.length} 次：${queued.join('、')} · 每次结束后按本组间隔继续` : '';
   $('frequency').textContent = `结束后等 ${PelicanLive.interval(config.interval_seconds)} / 按组内顺序`;
   $('footer-frequency').textContent = `每秒同步状态 · 每张结束后间隔 ${PelicanLive.interval(config.interval_seconds)}`;
-  $('plan-state').textContent = config.enabled ? '循环中' : '已暂停';
+  $('plan-state').textContent = state.stopping ? '暂停中' : state.running || state.preparing ? '生成中' : config.enabled ? '循环中' : '已暂停';
   $('site-name').title = $('site-name').textContent;
   $('guest-open').hidden = $('guest-panel').hidden = !config.guest_enabled;
   if (!config.guest_enabled && $('guest-dialog').open) $('guest-dialog').close();
@@ -458,7 +465,7 @@ async function showDetail(id) {
   try {
     const r = await api(`/api/runs/${id}`);
     if (sequence !== detailSequence) return;
-    $('detail-title').textContent = `鹈鹕动画 · ${date(r.started)}`;
+    $('detail-title').textContent = `作品 #${r.id} · ${date(r.started)}`;
     $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的鹈鹕骑行 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" ${adminAuthenticated ? '' : 'hidden'} type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div><details><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
     $('delete-detail').addEventListener('click', () => askDelete(id));
     if ($('detail-image')) $('detail-image').src = `/api/runs/${id}/svg`;
@@ -637,7 +644,7 @@ $('select-page-runs').addEventListener('change', event => {
   records.filter(selectableRun).forEach(run => { if (!event.target.checked) selectedRuns.delete(run.id); else selectedRuns.add(run.id); });
   updateSelectionControls();
 });
-$('clear-run-selection').addEventListener('click', () => { selectedRuns.clear(); updateSelectionControls(); });
+$('clear-run-selection').addEventListener('click', () => { selectedRuns.clear(); operationMessage(''); updateSelectionControls(); });
 $('delete-selected-runs').addEventListener('click', () => askDelete([...selectedRuns], $('account-filter').value));
 $('select-all-runs').addEventListener('click', async () => {
   if (deleteBusy || selectionBusy) return;
@@ -649,7 +656,7 @@ $('select-all-runs').addEventListener('click', async () => {
     if (galleryQuery(1).toString() !== original) throw new Error('筛选条件已更改，请重新全选');
     selectedRuns.clear();
     cleanRunIds(result.ids).forEach(id => selectedRuns.add(id));
-    operationMessage(`已全选当前筛选结果中的 ${selectedRuns.size} 项，包含所有页面；进行中的任务和已收藏作品已跳过。`);
+    operationMessage('');
   } catch (error) { operationMessage(error.message, true); }
   finally { selectionBusy = false; updateSelectionControls(); }
 });
@@ -702,6 +709,7 @@ PelicanLive.start(value => {
 }, error => {
   $('connection').textContent = PelicanLive.errorMessage(error);
   $('connection').className = 'connection offline';
+  $('plan-state').textContent = '待同步';
   renderTestingControls(); updateClock();
   $('next-run').textContent = '待同步';
   if (latestDisplayedRun?.status === 'running') {

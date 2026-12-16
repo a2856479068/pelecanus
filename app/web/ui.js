@@ -13,7 +13,12 @@
     if (button?.matches('button[aria-controls]')) {
       const expanded = button.getAttribute('aria-expanded') !== 'true';
       button.setAttribute('aria-expanded', String(expanded));
-      if (button !== nav) byId(button.getAttribute('aria-controls')).hidden = !expanded;
+      const target = byId(button.getAttribute('aria-controls'));
+      if (target.matches('dialog.filter-options')) {
+        if (!expanded) target.close();
+        else if (matchMedia('(max-width:800px)').matches) target.showModal();
+        else target.show();
+      } else if (button !== nav) target.hidden = !expanded;
     } else if (!event.target.closest('.nav-links')) nav.setAttribute('aria-expanded','false');
     document.querySelectorAll('.dropdown[open]').forEach(menu => {
       if (!menu.contains(event.target) || event.target.closest('[data-menu] .button')) closeMenu(menu);
@@ -37,6 +42,11 @@
   // One change event per reset, even when multiple filters are cleared.
   const filters = document.querySelector('[data-filters]');
   if (!filters) return;
+  const panel = filters.querySelector('dialog.filter-options');
+  panel.addEventListener('close', () => {
+    filters.querySelector(`[aria-controls="${panel.id}"]`).setAttribute('aria-expanded','false');
+  });
+  matchMedia('(max-width:800px)').addEventListener('change', () => panel.close());
   const chips = filters.querySelector('.filter-chips');
   const inputs = [...filters.querySelectorAll('select,input[type=search]')];
   const active = () => inputs.filter(field => field.value && field.value !== field.options?.[0]?.value);
@@ -49,6 +59,9 @@
   }
   function render() {
     const fields = active();
+    const signature = JSON.stringify(fields.map(field => [field.id, field.value, field.selectedOptions?.[0]?.textContent]));
+    if (chips.dataset.signature === signature) return;
+    chips.dataset.signature = signature;
     const buttons = fields.map(field => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -67,7 +80,7 @@
     }
     chips.replaceChildren(...buttons);
   }
-  filters.addEventListener('change', render);
+  filters.addEventListener('change', event => { if (event.target.matches('select')) render(); });
   filters.addEventListener('input', event => { if (event.target.type === 'search') render(); });
   document.querySelector('[data-reset-filters]')?.addEventListener('click', () => clear(active()));
   const batch = byId('batch-mode');

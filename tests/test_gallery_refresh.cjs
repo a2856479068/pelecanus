@@ -76,6 +76,37 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     const waitRunning = page => page.locator('[data-run="405"] .no-preview.running').waitFor();
     const waitFinished = page => page.locator('[data-run="405"] iframe').waitFor();
 
+    // A rolling day can intersect 49 half-hours. Keep the latest bucket
+    // visible even when no horizontal scrollbar is available on the device.
+    const narrow=await fixture({items:[run(405),{...run(404,'success'),started:Date.now()/1000-86400}]});
+    await narrow.page.setViewportSize({width:390,height:844});
+    await narrow.page.locator('#timeline button.running').waitFor();
+    const strip=narrow.page.locator('#timeline');
+    assert.ok(await strip.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.ok(await strip.locator('button').count()>=48);
+    assert.equal(await strip.locator('[tabindex="0"]').count(),1);
+    await strip.locator('[tabindex="0"]').focus();
+    await narrow.page.keyboard.press('Home');
+    assert.equal(await narrow.page.locator('#slot-picker').inputValue(),'0');
+    await narrow.page.keyboard.press('ArrowRight');
+    assert.equal(await narrow.page.locator('#slot-picker').inputValue(),'1');
+    await narrow.page.keyboard.press('End');
+    assert.ok(await strip.locator('button').last().evaluate(e=>document.activeElement===e));
+    await narrow.page.locator('.monitor-toggle').click();
+    await narrow.page.locator('#slot-prev').click();
+    await narrow.page.locator('#slot-latest').click();
+    assert.ok(await narrow.page.locator('#slot-next').isDisabled());
+    await narrow.page.locator('.monitor-toggle').click();
+    await narrow.page.locator('[aria-controls="extra-filters"]').click();
+    assert.ok(await narrow.page.locator('#extra-filters').evaluate(el=>el.matches(':modal')));
+    await narrow.page.locator('#favorite-filter').selectOption('yes');
+    await narrow.page.locator('#extra-filters [data-close]').click();
+    await narrow.page.getByRole('button',{name:'清除全部'}).click();
+    assert.equal(await narrow.page.locator('#favorite-filter').inputValue(),'all');
+    await narrow.page.locator('#controls-toggle').click();
+    assert.ok(await narrow.page.locator('#gallery-current-group').isVisible());
+    await check(narrow,'touch layout fits the full timeline and supports keyboard and picker navigation');
+
     // One unrelated response held open must not block the gallery or its later updates.
     const guestGate=gate(), authGate=gate(); releases.push(guestGate,authGate);
     let f=await fixture({guests:guestGate,auth:authGate});

@@ -54,7 +54,7 @@ async function refreshCodex(forceRefresh = false) {
     codexFingerprint = result.account_fingerprint || '';
     if (!result.logged_in) {
       applyCodexModels([]);
-      $('codex-status').textContent = result.message;
+      $('codex-status').textContent = result.error_code === 'not_synced' ? '尚未同步账号，请先同步账号与模型。' : result.message;
       loginHint.textContent = result.error_code && result.error_code !== 'not_logged_in'
         ? '账号状态暂时无法确认，不代表已经退出登录。请检查 Codex 桌面应用后手动刷新。'
         : '请在 Codex 桌面应用或 codex login 中完成 ChatGPT 登录，然后点击“同步账号与模型”。';
@@ -233,7 +233,7 @@ function showConfig(data) {
   $('logout').hidden = false;
   $('admin-status').className = `badge ${config.enabled ? 'success' : 'neutral'}`;
   $('admin-status').textContent = `${config.active_group_name || '请选择循环组'} · ${config.enabled ? '循环已开启' : '生成已暂停'}`;
-  $('admin-next').textContent = config.enabled ? (config.next_run == null ? '生成结束后计时' : dateTime(config.next_run)) : '尚未启用';
+  $('admin-next').textContent = config.enabled ? (config.next_run == null ? '生成结束后计时' : dateTime(config.next_run)) : '已暂停';
   $('admin-run').disabled = !config.has_key;
   renderCurrentGroup();
   updateQuickRunButton();
@@ -424,6 +424,10 @@ $('admin-stop').addEventListener('click', async () => {
   } catch (error) { message(error.message, true); }
   finally { stoppingTests = false; updateQuickRunButton(); }
 });
+$('auth-dialog').addEventListener('cancel', event => {
+  if (liveAuthLoading) event.preventDefault();
+  else location.replace('/');
+});
 $('auth-form').addEventListener('submit', async event => {
   event.preventDefault();
   const password = $('admin-token').value;
@@ -508,10 +512,10 @@ function applyServerState(value) {
     loopGroups = value.groups; renderGroups();
   }
   $('admin-enabled').checked = value.settings.enabled;
-  $('admin-status').textContent = value.stopping ? '正在暂停…' : value.preparing ? '正在准备生成…' : value.running ? `正在生成 #${value.running} · 已耗时 ${recordDuration(value.timeline.find(run => run.id === value.running) || {})}` : value.settings.enabled ? '循环已开启 · 等待下一轮' : value.settings.pause_reason?.includes('启动并暂停') ? '生成已暂停' : value.settings.pause_reason || '生成已暂停';
+  $('admin-status').textContent = value.stopping ? '正在暂停…' : value.preparing ? '正在准备生成…' : value.running ? `正在生成 #${value.running} · 已耗时 ${recordDuration(value.timeline.find(run => run.id === value.running) || {})}` : value.settings.enabled ? '循环已开启 · 等待下一轮' : (value.account_sync_required && !value.settings.pause_reason?.includes('失败')) ? '生成已暂停' : value.settings.pause_reason || '生成已暂停';
   $('admin-status').className = `badge ${value.running ? 'running' : value.settings.enabled ? 'success' : 'neutral'}`;
   const left = value.settings.next_run == null ? null : Math.max(0, Math.ceil(value.settings.next_run - value.server_time));
-  $('admin-next').textContent = value.stopping ? '正在暂停' : value.preparing ? '正在准备生成' : value.running ? '生成结束后计时' : value.settings.enabled ? (left === null ? '等待服务端调度' : `${dateTime(value.settings.next_run)} · 剩余 ${left} 秒`) : '尚未启用';
+  $('admin-next').textContent = value.stopping ? '正在暂停' : value.preparing ? '正在准备生成' : value.running ? '生成结束后计时' : value.settings.enabled ? (left === null ? '等待服务端调度' : `${dateTime(value.settings.next_run)} · 剩余 ${left} 秒`) : '已暂停';
   updateQuickRunButton();
 }
 PelicanLive.start(value => {

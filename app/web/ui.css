@@ -91,8 +91,8 @@ body>header {background:white;border-bottom:1px solid var(--line)}
 .nav-toggle {display:none}
 @media(min-width:801px) {.nav-status {order:2}}
 .nav-status {font-size:12px;color:var(--muted);margin-left:auto}
-.connection.online::before,#records-sync::before,.dot {content:"";display:inline-block;vertical-align:1px;width:7px;height:7px;background:#36815c;margin-right:6px;border-radius:50%}
-.connection.offline {color:var(--red)}
+.connection.online::before,#records-sync:not(.offline)::before,.dot {content:"";display:inline-block;vertical-align:1px;width:7px;height:7px;background:#36815c;margin-right:6px;border-radius:50%}
+.nav-status.offline {color:var(--red)}
 .panel {background:white;border:1px solid var(--line);border-radius:12px}
 .form-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 footer {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:28px;padding-top:16px;border-top:1px solid var(--line)}
@@ -101,7 +101,9 @@ footer {display:flex;align-items:center;justify-content:space-between;flex-wrap:
 .selection {margin-block:14px;padding:10px 14px;background:var(--mint);border-radius:10px}
 .selection label {display:flex;gap:8px;align-items:center;min-height:38px}
 .selection [role=status] {flex:1;font-weight:600;min-width:90px}
-.filter-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:end;gap:12px;margin:12px 0;padding:16px}
+.filter-options:not([open]),.filter-options:not(:modal)>h2,.filter-options:not(:modal)>button {display:none}
+.filter-options:not(:modal) {position:static;box-shadow:none;border:1px solid var(--line)}
+.filter-options[open] {width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:end;gap:12px;margin:12px 0;padding:16px}
 .filter-options label {font-size:13px}
 .filter-options select {font-size:14px}
 .filter-chips {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-block:12px}
@@ -120,7 +122,7 @@ summary.button::-webkit-details-marker {display:none}
 .dropdown [data-menu] .button:hover {background:var(--mint)}
 dialog {width:min(440px,calc(100% - 28px));max-height:90dvh;border:none;color:inherit;border-radius:16px;padding:24px;box-shadow:0 24px 80px #102b2233;overscroll-behavior:contain}
 dialog::backdrop {background:#0b241d80;backdrop-filter:blur(4px)}
-body:has(dialog[open]) {overflow:hidden}
+body:has(dialog:modal) {overflow:hidden}
 dialog h2 {font-size:22px;margin-block:6px 12px}
 dialog p {margin:8px 0;color:var(--muted)}
 dialog form label {display:block;margin:14px 0 5px}
@@ -143,7 +145,11 @@ dialog form>.button,dialog .action-buttons,.delete-auth-actions {margin-block:18
   main>*+* {margin-top:16px}
   h1 {font-size:24px;line-height:32px}
   .page-head {gap:10px}
-  .filter-options {grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+  .filter-options:modal {
+    margin:auto auto 0;max-width:100%;grid-template-columns:repeat(2,minmax(0,1fr));padding:20px 16px max(16px,env(safe-area-inset-bottom));border-radius:18px 18px 0 0;
+  }
+  .filter-options:modal>h2,.filter-options:modal>button {grid-column:1/-1}
+  .filter-options:modal>button {margin-top:10px}
   .gallery-pagination {gap:10px}
   .gallery-pagination span {flex:1;text-align:center}
   .selection {gap:8px;padding:10px}
@@ -155,6 +161,9 @@ dialog form>.button,dialog .action-buttons,.delete-auth-actions {margin-block:18
   .button,.icon-button,.dropdown [data-menu] .button,.filter-chips button,summary:not(.button),.selection label {min-height:44px}
   input:not([type=checkbox]),textarea,select,.filter-options select {font-size:16px;min-height:44px}
   .icon-button {min-width:44px}
+}
+@media(max-width:359px) {
+  .filter-options:modal {grid-template-columns:minmax(0,1fr);gap:8px}
 }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}

@@ -68,6 +68,7 @@ function updateHistorySelection() {
   $('history-delete').disabled = blocked || !selectedHistory.size;
   $('history-delete').textContent = selectedHistory.size ? `删除所选（${selectedHistory.size}）` : '删除所选';
   const elsewhere = selectedHistory.size - here;
+  $('batch-mode').disabled = blocked;
   $('history-selection').textContent = `已选 ${selectedHistory.size} 项${elsewhere > 0 ? `（其他页 ${elsewhere} 项）` : ''}`;
   $('history-total').textContent = historyTotal + ' 条';
   document.querySelector('.gallery-pagination').hidden = historyPages <= 1;
@@ -148,7 +149,7 @@ async function refreshRuns(page = historyPage) {
     liveSignature = signature;
     runHistory = fresh.items;
     historyPage = fresh.page; historyPages = fresh.pages; historyTotal = fresh.total;
-    historyOptions('history-account', [{value:'all',label:'全部账号 / 接入方式'}, ...fresh.accounts.map(account => ({value:account.value,label:`${account.label}（${account.count} 条）`})), {value:'unknown',label:'账号未记录'}, {value:'api',label:'API 节点'}]);
+    historyOptions('history-account', [{value:'all',label:'全部账号'}, ...fresh.accounts.map(account => ({value:account.value,label:`${account.label}（${account.count} 条）`})), {value:'unknown',label:'账号未记录'}, {value:'api',label:'API 节点'}]);
     historyOptions('history-model', [{value:'all',label:'全部模型'}, ...fresh.models.map(model => ({value:model,label:model}))]);
     historyOptions('history-group', [{value:'all',label:'全部循环组'}, {value:'single',label:'未分组的历史记录'}, ...fresh.groups.map(group => ({value:group,label:group}))]);
     runHistory.filter(run => run.favorite || ['running','queued'].includes(run.status)).forEach(run => selectedHistory.delete(run.id));
@@ -297,7 +298,7 @@ async function refreshAccount(manual = false) {
       const checked = PelicanLive.date(status.checked_at, true);
       $('account-status').textContent = `上次手动同步：${status.account_label || codexFingerprint} · ${checked}；切换账号后请手动同步。`;
     } else {
-      $('account-status').textContent = status.message || '尚未同步账号，请手动同步。';
+      $('account-status').textContent = status.error_code === 'not_synced' ? '尚未同步账号，可手动同步。' : status.message || '尚未同步账号，请手动同步。';
       if (manual) historyMessage(status.message || '当前账号待确认，请手动刷新', true);
     }
   } catch {
@@ -327,6 +328,7 @@ PelicanLive.start(value => {
   const entering = !authenticated;
   authenticated = true;
   $('records-content').hidden = false; $('logout').hidden = false;
+  $('records-sync').classList.remove('offline');
   $('records-sync').textContent = '已连接';
   applyServerState(value);
   if (entering) void refreshAccount();
@@ -335,6 +337,7 @@ PelicanLive.start(value => {
     refreshRuns().catch(error => historyMessage(error.message, true));
   }
 }, error => {
+  $('records-sync').classList.add('offline');
   $('records-sync').textContent = PelicanLive.errorMessage(error);
   document.querySelectorAll('[data-live-duration]').forEach(element => {
     if (testingState?.timeline.find(run => run.id === Number(element.dataset.liveDuration))?.status === 'running') element.textContent = '耗时待同步';

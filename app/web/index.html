@@ -41,7 +41,7 @@
         <h3>24 小时时间线</h3>
         <span id="timeline-summary"></span>
         <div class="legend"><span><i class="success"></i>成功</span><span><i class="error"></i>失败</span><span><i class="cancelled"></i>取消</span><span><i class="running"></i>生成中</span><span><i class="empty"></i>无记录</span></div>
-        <button class="monitor-toggle" aria-controls="monitor-more" aria-expanded="false">监测详情</button>
+        <button class="monitor-toggle" aria-controls="monitor-more" aria-expanded="false" aria-label="监测详情"><span>监测</span>详情</button>
       </div>
       <div class="timeline" id="timeline" role="group" aria-label="最近24小时，使用左右方向键切换时段，回车查看"></div>
       <div class="timeline-axis"><span>24 小时前</span><span id="timeline-interval"></span><span>现在</span></div>
@@ -79,14 +79,16 @@
               <button id="batch-mode" class="button managed" data-clear="clear-run-selection" aria-pressed="false">批量管理</button>
             </div>
           </div>
-          <div id="extra-filters" class="panel filter-options" hidden>
-          <label hidden>生成账号<select id="account-filter" aria-label="筛选生成账号"><option value="all">全部账号 / 接入方式</option></select></label>
+          <dialog class="filter-options" aria-label="更多筛选" id="extra-filters">
+            <h2>更多筛选</h2>
+          <label hidden>生成账号<select id="account-filter" aria-label="筛选生成账号"><option value="all">全部账号</option></select></label>
           <label>接入方式<select id="protocol-filter" aria-label="筛选协议"><option value="all">全部接入方式</option><option value="codex">本机 Codex</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
           <label>来源<select id="source-filter" aria-label="筛选来源"><option value="all">全部来源</option><option value="scheduled">定时</option><option value="manual">手动</option><option value="retry">重试</option></select></label>
-          <label>思考强度<select id="effort-filter" aria-label="筛选思考强度"><option value="all">全部思考强度</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option><option value="ultra">超高</option></select></label>
+          <label>思考强度<select id="effort-filter" aria-label="筛选思考强度"><option value="all">全部强度</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option><option value="ultra">超高</option></select></label>
           <label>收藏状态<select id="favorite-filter" aria-label="筛选收藏"><option value="all">收藏不限</option><option value="yes">仅收藏</option><option value="no">未收藏</option></select></label>
           <label>SVG 文件<select id="svg-filter" aria-label="筛选 SVG"><option value="all">SVG 不限</option><option value="yes">有 SVG</option><option value="no">无 SVG</option></select></label>
-          </div>
+            <button class="button primary" data-close>查看结果</button>
+          </dialog>
           <div class="filter-chips"></div>
         </div>
         <div class="gallery-selection selection" hidden aria-label="批量管理作品"><label class="gallery-select-all"><input type="checkbox" id="select-page-runs"> 全选本页</label><button class="button secondary" id="select-all-runs" type="button">全选筛选结果（跨页）</button><span id="selected-run-count" role="status" aria-live="polite">已选 0 项</span><button class="button secondary" id="clear-run-selection" disabled>清空选择</button><button class="button secondary delete-art-button" id="delete-selected-runs" disabled>删除所选</button><span id="gallery-auth-state" class="field-note">管理登录后可收藏和删除</span></div>

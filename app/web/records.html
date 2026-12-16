@@ -23,12 +23,14 @@
             <label>时间范围<select id="history-period"><option value="all">全部时间</option><option value="24h">最近 24 小时</option><option value="7d">最近 7 天</option></select></label>
             <button class="button" aria-controls="history-extra" aria-expanded="false">更多筛选</button>
           </div>
-          <div class="panel filter-options" id="history-extra" hidden>
-            <label>生成账号<select id="history-account"><option value="all">全部账号 / 接入方式</option><option value="unknown">账号未记录</option><option value="api">API 节点</option></select></label>
+          <dialog class="filter-options" aria-label="更多筛选" id="history-extra">
+            <h2>更多筛选</h2>
+            <label>生成账号<select id="history-account"><option value="all">全部账号</option><option value="unknown">账号未记录</option><option value="api">API 节点</option></select></label>
             <label>生成模型<select id="history-model"><option value="all">全部模型</option></select></label>
             <label>循环组<select id="history-group"><option value="all">全部循环组</option><option value="single">单个模型 / 历史记录</option></select></label>
             <label>收藏状态<select id="history-favorite"><option value="all">收藏不限</option><option value="yes">仅收藏</option><option value="no">未收藏</option></select></label>
-          </div>
+            <button class="button primary" data-close>查看结果</button>
+          </dialog>
           <div class="filter-chips"></div>
         </div>
         <div class="panel history-summary">

@@ -137,6 +137,18 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.locator('#history-refresh').click();
     await page.waitForFunction(()=>document.querySelector('#admin-run-history').textContent.includes('#196'));
     assert.doesNotMatch(await page.locator('#admin-run-history').innerText(),/美元|0\.5906/);
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.record-expand').first().click();
+    assert.ok(await page.locator('.mobile-meta').first().isVisible());
+    await page.locator('#batch-mode').click();
+    await page.locator('#history-select-page').check();
+    assert.match(await page.locator('#history-selection').innerText(),/已选 1 项/);
+    await page.locator('#batch-mode').click();
+    assert.equal(await page.locator('#history-delete').isDisabled(),true);
+    await page.locator('#history-search').fill('fixture');
+    await page.getByRole('button',{name:'清除全部'}).click();
+    assert.equal(await page.locator('#history-search').inputValue(),'');
+    await page.setViewportSize({width:1440,height:900});
     await page.goto('http://pelican.test/');
     await page.waitForFunction(()=>document.querySelector('#gallery').textContent.includes('#196'));
     assert.equal(await page.locator('#gallery-measure-usd').count(),0);
