@@ -88,7 +88,7 @@ class PersonalModeTests(unittest.TestCase):
                                                    ('127.0.0.1',True,False), ('0.0.0.0',False,False)]:
             env = dict(HOST=host, DATA_DIR=str(self.directory), PORT='0',
                        ADMIN_TOKEN=secrets.token_hex(12) if explicit_password else '')
-            with self.subTest(host=host, explicit_password=explicit_password), patch.dict(os.environ, env), \
+            with self.subTest(host=host, explicit_password=explicit_password), patch.object(os, 'environ', {**os.environ, **env}), \
                     patch.object(server, 'ThreadingHTTPServer') as http, patch('server.threading.Thread'), \
                     patch('server.signal.signal'), patch('server.os.umask'), patch('builtins.print'):
                 server.main()

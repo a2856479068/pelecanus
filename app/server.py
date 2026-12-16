@@ -830,7 +830,7 @@ class Monitor:
                 config['active_group_id'] = (first_group[0] if first_group else legacy_group) if saved_config.get('schedule_mode') == 'groups' else legacy_group
             config['schedule_mode'] = 'groups'
             config.update(enabled=False, next_run=None, consecutive_failures=0,
-                          pause_reason='已暂停，请先同步账号')
+                          pause_reason='已暂停，请先手动同步账号')
             self.store_settings(db, config)
             self._invalidate_account(db, '尚未同步账号，请点击“同步账号”')
             for row in db.execute("SELECT id,tests FROM runs WHERE status='running'").fetchall():
