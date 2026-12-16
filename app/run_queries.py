@@ -36,8 +36,8 @@ def account_options(db):
 def install_run_indexes(db):
     # Count, select across pages and find active work without reading artwork.
     db.executescript("""
-        CREATE INDEX IF NOT EXISTS runs_status ON runs(status, favorite);
-        CREATE INDEX IF NOT EXISTS runs_gallery ON runs(id, status, favorite, started)
+        CREATE INDEX IF NOT EXISTS runs_status ON runs(status);
+        CREATE INDEX IF NOT EXISTS runs_gallery ON runs(id, status, started)
             WHERE status != 'cancelled';
         CREATE INDEX IF NOT EXISTS runs_known_accounts ON runs(account_fingerprint, account_label)
             WHERE protocol='codex' AND account_fingerprint!='';
