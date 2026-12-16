@@ -692,7 +692,10 @@ class Monitor:
         self.page_clients = {}
         self.page_watch_deadline = None
         with self.db() as db:
+            # One transaction for schema, migrations and indexes. A second
+            # executescript would commit pending changes before the upgrade ends.
             db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS codex_sync (
                     id INTEGER PRIMARY KEY CHECK(id=1), account TEXT NOT NULL, models TEXT NOT NULL);
@@ -738,6 +741,14 @@ class Monitor:
                     created REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS image_library_created ON image_library(created);
+                -- Outcomes survive deletion of the artwork and retain exact timestamps.
+                CREATE TABLE IF NOT EXISTS run_outcomes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id INTEGER NOT NULL, started REAL NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('running','queued','success','error','cancelled'))
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS run_outcomes_request ON run_outcomes(run_id,started);
+                CREATE INDEX IF NOT EXISTS run_outcomes_started ON run_outcomes(started);
             """)
             # Credentials are deliberately memory-only; restart never silently retries a billed request.
             for row in db.execute("SELECT id,result FROM guest_results WHERE json_extract(result,'$.status') IN ('queued','running')").fetchall():
@@ -769,17 +780,6 @@ class Monitor:
             # Relabel the ambiguity without guessing ownership or changing IDs.
             db.execute("UPDATE runs SET account_label='旧工作区 ' || substr(account_fingerprint,6) || '（未区分个人账号）' "
                        "WHERE protocol='codex' AND account_fingerprint!='' AND account_label='账号 ' || substr(account_fingerprint,6)")
-            # An outcome is tiny and survives deletion of the artwork and run.
-            # Exact timestamps keep the rolling 24-hour denominator accurate.
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS run_outcomes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    run_id INTEGER NOT NULL, started REAL NOT NULL,
-                    status TEXT NOT NULL CHECK(status IN ('running','queued','success','error','cancelled'))
-                );
-                CREATE UNIQUE INDEX IF NOT EXISTS run_outcomes_request ON run_outcomes(run_id,started);
-                CREATE INDEX IF NOT EXISTS run_outcomes_started ON run_outcomes(started);
-            """)
             db.execute("UPDATE runs SET status='cancelled' WHERE status='error' AND error='已手动停止生成'")
             node_columns = {r[1] for r in db.execute("PRAGMA table_info(nodes)")}
             if "enabled" not in node_columns:
@@ -850,12 +850,13 @@ class Monitor:
                 WHERE EXISTS (SELECT 1 FROM runs r WHERE r.id=run_outcomes.run_id AND r.started=run_outcomes.started AND
                     run_outcomes.status != CASE WHEN r.status IN ('passed','invalid','success') THEN 'success'
                     WHEN r.status IN ('running','queued','cancelled') THEN r.status ELSE 'error' END)""")
-            db.executescript("""
+            db.execute("""
                 CREATE TRIGGER IF NOT EXISTS runs_outcome_insert AFTER INSERT ON runs BEGIN
                     INSERT OR IGNORE INTO run_outcomes(run_id,started,status) VALUES
                     (NEW.id,NEW.started,CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
                         WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END);
-                END;
+                END""")
+            db.execute("""
                 CREATE TRIGGER IF NOT EXISTS runs_outcome_status AFTER UPDATE OF status ON runs BEGIN
                     UPDATE run_outcomes SET status=CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
                         WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END

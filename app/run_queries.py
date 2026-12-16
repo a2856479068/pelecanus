@@ -35,16 +35,14 @@ def account_options(db):
 
 def install_run_indexes(db):
     # Count, select across pages and find active work without reading artwork.
-    db.executescript("""
-        CREATE INDEX IF NOT EXISTS runs_status ON runs(status);
-        CREATE INDEX IF NOT EXISTS runs_gallery ON runs(id, status, started)
-            WHERE status != 'cancelled';
-        CREATE INDEX IF NOT EXISTS runs_known_accounts ON runs(account_fingerprint, account_label)
-            WHERE protocol='codex' AND account_fingerprint!='';
-        CREATE TABLE IF NOT EXISTS run_revision (
-            id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
-        INSERT OR IGNORE INTO run_revision VALUES (1, 0);
-    """)
+    db.execute("CREATE INDEX IF NOT EXISTS runs_status ON runs(status)")
+    db.execute("""CREATE INDEX IF NOT EXISTS runs_gallery ON runs(id, status, started)
+                  WHERE status != 'cancelled'""")
+    db.execute("""CREATE INDEX IF NOT EXISTS runs_known_accounts ON runs(account_fingerprint, account_label)
+                  WHERE protocol='codex' AND account_fingerprint!=''""")
+    db.execute("""CREATE TABLE IF NOT EXISTS run_revision (
+                  id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)""")
+    db.execute("INSERT OR IGNORE INTO run_revision VALUES (1, 0)")
     # Revision changes commit or roll back with the associated records, including
     # old records outside the timeline that may be visible on a paged list.
     for operation in ("INSERT", "UPDATE", "DELETE"):

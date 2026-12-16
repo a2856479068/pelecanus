@@ -92,6 +92,20 @@ class LiveTimelineTests(unittest.TestCase):
         restarted = Monitor(self.folder.name)
         self.assertIn("timeline", restarted.state(removed["timeline_tag"]))
 
+    def test_failed_upgrade_rolls_back_schema_and_in_progress_record(self):
+        rid = self.seed(time.time()-10, "running")
+        with self.monitor.db() as db:
+            db.execute("ALTER TABLE runs DROP COLUMN favorite")
+        with patch("server.install_run_indexes", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                Monitor(self.folder.name)
+        with self.monitor.db() as db:
+            self.assertNotIn("favorite", {r[1] for r in db.execute("PRAGMA table_info(runs)")})
+            self.assertEqual(db.execute("SELECT status FROM runs WHERE id=?", (rid,)).fetchone()[0], "running")
+        restarted = Monitor(self.folder.name)
+        self.assertEqual(restarted.stats()["failed"], 1)
+        self.assertFalse(restarted.gallery()["items"][0]["favorite"])
+
     def test_window_rolls_without_any_writes(self):
         now = 1800000000
         self.seed(now-86400)
