@@ -93,3 +93,4 @@ class PersonalModeTests(unittest.TestCase):
                     patch('server.signal.signal'), patch('server.os.umask'), patch('builtins.print'):
                 server.main()
                 self.assertIs(http.return_value.personal_mode, personal)
+                self.assertEqual(http.return_value.monitor.account_sync.readers is not None, personal)

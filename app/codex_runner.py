@@ -272,12 +272,12 @@ def call_codex(config, prompt):
     cancel_event = config.get("_cancel_event")
     if cancel_event and cancel_event.is_set():
         raise ValueError("已手动停止生成")
-    # Identity is an explicit manual-sync label, not a live account check.
+    # Preserve the source of the synchronized identity attached at submission.
     # exec uses Codex's own login; changing it requires the user to sync again.
     account = dict(config.get('_codex_account') or {})
     if not account.get('logged_in') or not account.get('account_fingerprint'):
-        raise CodexAccountError('请先在后台手动同步账号，再开始生成', 'not_synced')
-    account['identity_source'] = 'manual_sync'
+        raise CodexAccountError('请先同步账号，再开始生成', 'not_synced')
+    account.setdefault('identity_source', 'manual_sync')
     # No account/model RPC on this path. The actual exec response determines
     # whether the saved model and reasoning effort are currently supported.
     with tempfile.TemporaryDirectory(prefix="pelican-codex-") as folder:

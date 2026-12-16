@@ -70,6 +70,14 @@ Path(args[args.index('--output-last-message')+1]).write_text('<svg/>')
         self.assertNotIn('<svg',json.dumps(rows))
         self.assertNotIn('prompt',rows[0])
 
+    def test_startup_sync_keeps_its_source_without_claiming_per_request_verification(self):
+        config = dict(self.config, _codex_account=dict(ACCOUNT, identity_source='auto_sync'))
+        runner.call_codex(config, 'success')
+        row = self.rows()[0]
+        self.assertEqual(row['identity_source'], 'auto_sync')
+        self.assertEqual(row['identity_verified'], 0)
+        self.assertEqual(row['account_synced_at'], 1234)
+
     def test_retry_has_separate_attempt_and_failure_is_unknown_not_zero(self):
         with self.assertRaises(ValueError): runner.call_codex(self.config,'failure')
         runner.call_codex(self.config,'success')

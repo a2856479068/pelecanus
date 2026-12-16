@@ -2,7 +2,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py codex_runner.py usage_ledger.py local_runtime.py gif_export.py requirements-gif.txt ./
+COPY server.py run_queries.py codex_runner.py codex_sync.py usage_ledger.py local_runtime.py gif_export.py requirements-gif.txt ./
 COPY web ./web
 RUN useradd --system --uid 10001 monitor && mkdir /data && chown monitor:monitor /data
 USER monitor

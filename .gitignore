@@ -15,6 +15,7 @@
 !/app/server.py
 !/app/run_queries.py
 !/app/codex_runner.py
+!/app/codex_sync.py
 !/app/usage_ledger.py
 !/app/local_runtime.py
 !/app/gif_export.py

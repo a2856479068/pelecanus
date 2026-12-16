@@ -1,6 +1,8 @@
 *
 !server.py
 !codex_runner.py
+!codex_sync.py
+!run_queries.py
 !usage_ledger.py
 !gif_export.py
 !requirements-gif.txt

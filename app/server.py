@@ -26,6 +26,7 @@ from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
+from codex_sync import AccountSync
 from local_runtime import acquire_instance_lock, direct_local_request
 from run_queries import (LIST_SELECT, account_filter, account_options, gallery_page,
                          install_run_indexes, live_timeline, request_status)
@@ -687,6 +688,7 @@ class Monitor:
         self.run_cancellations = {}
         self.preparing = None
         self.account_revision = 0
+        self.account_sync = AccountSync(self)
         self.timeline_epoch = secrets.token_hex(8)
         self.page_clients = {}
         self.page_watch_deadline = None
@@ -919,6 +921,7 @@ class Monitor:
 
     def _invalidate_account(self, db, message):
         self.account_revision += 1
+        self.account_sync.cancel.set()
         status = dict(logged_in=False, installed=None, account_fingerprint='', checked_at=None,
                       message=message, error_code='not_synced')
         db.execute("INSERT OR REPLACE INTO codex_sync VALUES (1,?,'[]')", (json.dumps(status),))
@@ -933,6 +936,9 @@ class Monitor:
     def shutdown(self):
         self.stopped.set()
         self.pause_for_exit('程序已退出，生成已暂停')
+        worker = self.account_sync.worker
+        if worker and worker.is_alive():
+            worker.join(timeout=2)
 
     def page_presence(self, page_id, sequence, leaving=False):
         if not isinstance(page_id,str) or not re.fullmatch(r'[a-zA-Z0-9-]{16,80}',page_id):
@@ -952,6 +958,8 @@ class Monitor:
                 leaving=leaving,expires=now+(self.PAGE_CLOSE_GRACE if leaving else self.PAGE_TIMEOUT),
                 stream=None if leaving else old.get('stream') if old else None)
             self.page_watch_deadline = max(client['expires'] for client in self.page_clients.values())
+            if not leaving:
+                self.account_sync.on_open()
         return dict(ok=True)
 
     def open_page_stream(self, page_id, sequence):
@@ -1039,56 +1047,22 @@ class Monitor:
         return config
 
     def codex_snapshot(self):
-        """Only manually synchronized, masked metadata; never reads the CLI."""
+        """Return the sanitized snapshot without reading the CLI."""
         with self.db() as db:
             row = db.execute('SELECT account,models FROM codex_sync WHERE id=1').fetchone()
         status = json.loads(row['account']) if row else dict(
             logged_in=False, installed=None, account_fingerprint='', checked_at=None,
-            message='尚未同步账号，请点击“同步账号与模型”', error_code='not_synced')
+            message='尚未同步账号，请点击“同步账号”', error_code='not_synced')
         models = json.loads(row['models']) if row else []
-        return dict(status, identity_source='manual_sync', models=models, combinations=model_combinations(models))
+        status.setdefault('identity_source', 'manual_sync')
+        return dict(status, models=models, combinations=model_combinations(models))
 
     def sync_codex_account(self):
-        if not self.account_sync_lock.acquire(blocking=False):
-            raise ValueError('账号或模型正在同步，请稍后再试')
-        try:
-            # Invalidate the old identity before I/O, without holding the state
-            # lock. Existing workers retain their own immutable snapshot.
-            pending = dict(logged_in=False, account_fingerprint='', checked_at=None,
-                           message='账号正在手动同步，请稍后生成', error_code='sync_pending')
-            with self.lock, self.db() as db:
-                if self.stopped.is_set(): raise ValueError('程序正在退出')
-                revision = self.account_revision
-                self._arm_page_watch()
-                db.execute("INSERT OR REPLACE INTO codex_sync VALUES (1,?,'[]')", (json.dumps(pending),))
-            status = login_status()
-            # Persist no credentials or unmasked identity, even if the CLI later
-            # adds fields to its response.
-            keys = ('installed', 'logged_in', 'mode', 'checked_at', 'account_fingerprint',
-                    'account_label', 'account_email_masked', 'identity_version', 'plan_type',
-                    'message', 'error_code', 'read_attempts')
-            status = {key: status[key] for key in keys if key in status}
-            status.setdefault('checked_at', time.time())
-            with self.lock, self.db() as db:
-                if self.stopped.is_set() or revision != self.account_revision:
-                    raise ValueError('同步期间页面已退出，请重新打开后手动同步账号')
-                db.execute("UPDATE codex_sync SET account=?,models='[]' WHERE id=1", (json.dumps(status),))
-                if (status.get('logged_in') and status.get('identity_version') == 2
-                        and status.get('account_fingerprint') and status.get('account_label')):
-                    # Refresh display text only for this verified personal identity.
-                    db.execute("UPDATE runs SET account_label=? WHERE protocol='codex' AND account_fingerprint=?",
-                               (status['account_label'], status['account_fingerprint']))
-                config = self.settings()
-                if status.get('logged_in') and not config['enabled']:
-                    config['pause_reason'] = '账号已同步，生成仍暂停；请手动开始'
-                    self.store_settings(db,config)
-            return self.codex_snapshot()
-        finally:
-            self.account_sync_lock.release()
+        return self.account_sync.manual(login_status)
 
     def codex_models(self, fingerprint, sync=False):
         if not isinstance(fingerprint, str) or not re.fullmatch(r'acct-[0-9a-f]{12}', fingerprint):
-            raise ValueError('请先手动同步账号再同步模型')
+            raise ValueError('请先同步账号再同步模型')
         if not sync:
             snapshot = self.codex_snapshot()
             if not snapshot.get('logged_in') or fingerprint != snapshot.get('account_fingerprint'):
@@ -1116,7 +1090,7 @@ class Monitor:
                 db.execute('UPDATE codex_sync SET models=? WHERE id=1', (json.dumps(models),))
             return self.codex_models(fingerprint)
         finally:
-            self.account_sync_lock.release()
+            self.account_sync.release()
 
     @staticmethod
     def store_settings(db, config):
@@ -2082,7 +2056,12 @@ class Monitor:
             queued_nodes = [f"{queued_rows[node_id]['model']} · {queued_rows[node_id]['effort']} ×{count}"
                             for node_id, count in queued_counts.items() if node_id in queued_rows]
         account = self.codex_snapshot()
+        auto = None
+        if account.get('identity_source') == 'auto_sync':
+            auto = ('pending' if account.get('error_code') == 'sync_pending'
+                    else 'ready' if account.get('logged_in') and account['models'] else 'failed')
         return dict(settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
+                    auto_sync=auto, auto_sync_id=f'{self.timeline_epoch}-{self.account_revision}' if auto else None,
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
                     queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), task_prompt=settings["task_prompt"], **timeline,
@@ -2517,6 +2496,8 @@ def main():
     server = ThreadingHTTPServer((host, port), Handler)
     server.monitor = monitor
     server.personal_mode = host in ("127.0.0.1", "localhost") and not token
+    if server.personal_mode:
+        monitor.account_sync.enable(login_status, available_models)
     threading.Thread(target=monitor.scheduler, daemon=True).start()
     print(f"Pelican Watch: http://{host}:{port}", flush=True)
     # PID 1 不执行信号的默认处置，不接管 SIGTERM 就只能等平台宽限期结束后被 SIGKILL。
