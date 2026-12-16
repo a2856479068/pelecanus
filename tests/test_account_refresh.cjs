@@ -21,7 +21,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     const config = {protocol:'codex',model:'fixture',effort:'low',has_key:true,schedule_mode:'groups',active_group_id:1,active_group_name:'Fixture',group_ready:true,group_requires_codex:true,group_schedule_version:1,interval_seconds:300,task_prompt:'fixture',timeout_seconds:60,retry_count:0,max_output_tokens:1024,enabled:false,guest_enabled:false,next_run:null,pause_reason:'',measure_usd:true};
     const stats = {total:0,success:0,completed:0,errors:0,cancelled:0,running:0,rate:null};
     let identity='a', savedIdentity='a', accountReads=0, modelReads=0, stateReads=0, preparing=false, accountGate, modelGate, generationGate, stops=0, staleAuthOnce=false;
-    let legacyRun;
+    let legacyRun, queued=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://pelican.test') { errors.push('Unexpected external request'); return route.abort(); }
@@ -36,7 +36,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
       else if (url.pathname === '/api/admin/settings') data = config;
       else if (url.pathname === '/api/admin/groups') data = groups;
       else if (url.pathname === '/api/admin/nodes' || url.pathname === '/api/guest/results') data = [];
-      else if (url.pathname === '/api/state') { stateReads++; data = {server_time:Date.now()/1000,authenticated:!staleAuthOnce,account_sync_required:!savedIdentity,settings:config,groups,task_prompt:'fixture',timeline:[],stats,running:null,preparing,stopping:false,queued_nodes:[]}; staleAuthOnce=false; }
+      else if (url.pathname === '/api/state') { stateReads++; data = {server_time:Date.now()/1000,authenticated:!staleAuthOnce,account_sync_required:!savedIdentity,settings:config,groups,task_prompt:'fixture',timeline:[],stats,running:null,preparing,stopping:false,queued_runs:queued,queued_nodes:queued ? ['A ×2','B ×2'] : []}; staleAuthOnce=false; }
       else if (url.pathname === '/api/admin/codex/account' || url.pathname === '/api/admin/codex/sync') {
         if (url.pathname.endsWith('/sync')) {
           assert.equal(route.request().method(), 'POST');
@@ -112,7 +112,10 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.waitForFunction(() => !document.querySelector('#gallery-once').disabled);
     assert.equal(stops,2);
     const beforeRecords=accountReads;
+    queued=4;
     await page.goto('http://pelican.test/admin/records');
+    await page.locator('#admin-run-progress').filter({hasText:'排队 4 项'}).waitFor();
+    queued=0;
     await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('Account d') && !document.querySelector('#history-refresh').disabled);
     assert.equal(accountReads,beforeRecords,'Opening records must not scan the account');
     const previous=accountReads;

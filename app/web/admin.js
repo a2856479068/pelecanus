@@ -7,7 +7,7 @@ let codexModels = [], codexCombinations = [], codexFingerprint = '', codexRefres
 let codexRefreshController, codexInitialReadDone = false;
 let loopGroups = [], editingGroupId = null, groupBusy = false;
 let testingState = null, stoppingTests = false, batchCancelled = false;
-let formDirty = false, liveSignature = '', liveAuthLoading = false;
+let formDirty = false, liveAuthLoading = false;
 let groupSelecting = false;
 const effortOrder = ['none','minimal','low','medium','high','xhigh','max','ultra'];
 const effortLabels = {none:'none · 无',minimal:'minimal · 极低',low:'low · 低',medium:'medium · 中',high:'high · 高',xhigh:'xhigh · 极高',max:'max · 最大',ultra:'ultra · 超高'};
@@ -402,7 +402,9 @@ function renderNodes() {
   $('select-all-nodes').checked = selectable.length > 0 && selectedVisible === selectable.length;
   $('select-all-nodes').indeterminate = selectedVisible > 0 && selectedVisible < selectable.length;
 }
-async function refreshNodes() { nodes = await api('/api/admin/nodes'); renderNodes(); }
+async function refreshNodes() {
+  if (!$('node-list').closest('[hidden]')) { nodes = await api('/api/admin/nodes'); renderNodes(); }
+}
 const dateTime = value => PelicanLive.date(value);
 function recordDuration(run) {
   if (!run.started || (!run.finished && run.status !== 'running')) return '—';
@@ -411,7 +413,7 @@ function recordDuration(run) {
   const seconds = Math.max(0, end - run.started);
   return seconds < 60 ? `${seconds.toFixed(1)} 秒` : `${Math.floor(seconds / 60)} 分 ${Math.floor(seconds % 60)} 秒`;
 }
-async function refreshState() { applyServerState(await api('/api/state')); }
+async function refreshState() { applyServerState(await PelicanLive.readState(AbortSignal.timeout(10000))); }
 function editNode(id = null) {
   const node = nodes.find(n => n.id === id);
   editingNode = id;
@@ -598,7 +600,9 @@ $('bulk-run').addEventListener('click', () => action(async () => {
 }));
 liveAuthLoading = true;
 load().finally(() => { liveAuthLoading = false; });
-setInterval(() => { if (authenticated && !busy && !$('node-dialog').open) Promise.all([refreshNodes(), ...(groupBusy ? [] : [refreshGroups()])]).catch(error => message(error.message,true)); }, 5000);
+setInterval(() => {
+  if (authenticated && !busy && !$('node-dialog').open) refreshNodes().catch(error => message(error.message,true));
+}, 5000);
 
 window.addEventListener('focus', async () => {
   if (busy || groupBusy || liveAuthLoading) return;
@@ -645,13 +649,6 @@ PelicanLive.start(value => {
   if (value.authenticated !== authenticated && !liveAuthLoading) {
     liveAuthLoading = true;
     load().finally(() => { liveAuthLoading = false; });
-  }
-  const signature = JSON.stringify([value.authenticated, value.running, value.stopping, value.settings, value.timeline.map(run => [run.id,run.status,run.finished,run.favorite])]);
-  if (signature !== liveSignature) {
-    if (authenticated && !busy) {
-      liveSignature = signature;
-      refreshNodes().catch(error => message(error.message,true));
-    }
   }
 }, error => {
   $('admin-sync').textContent = PelicanLive.errorMessage(error);

@@ -36,6 +36,7 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
           settings:{protocol:'codex',model:'fixture',effort:'low',enabled:true,guest_enabled:true,interval_seconds:30,active_node_id:1,active_group_id:1,active_group_name:'Fixture',group_ready:true,group_requires_codex:true,group_schedule_version:1},
           groups:[{id:1,name:'Fixture',enabled:true,interval_seconds:30,members:[{model:'fixture',effort:'low'}]}],
           stats:{total:0,success:0,completed:0,errors:0,rate:null},timeline:f.items,running:f.items.find(r=>r.status==='running')?.id,queued_nodes:[]});
+        if (url.pathname==='/api/runs/405') return reply(f.items.find(item=>item.id===405));
         if (url.pathname==='/api/auth/status') { if(f.auth) await f.auth.promise; return reply({authenticated:true}); }
         if (url.pathname==='/api/guest/results') { if(f.guests) await f.guests.promise; return reply([]); }
         if (url.pathname==='/api/runs') {
@@ -72,6 +73,20 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     await waitFinished(f.page);
     await check(f,'completion appears while guest and login-status reads are stalled');
     guestGate.release(); authGate.release();
+
+    f=await fixture(); await waitRunning(f.page);
+    const slot=f.page.locator('#timeline button.running');
+    await slot.focus();
+    await Promise.all([f.page.waitForResponse(response=>response.url().endsWith('/api/state')),
+      f.page.evaluate(()=>PelicanLive.invalidate(false))]);
+    await f.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.ok(await slot.evaluate(e=>document.activeElement===e),'idle sync preserves timeline focus');
+    await slot.click();
+    await f.page.locator('#detail-body .badge.running').waitFor();
+    f.items=[run(405,'success')];
+    await f.page.locator('#detail-body iframe').waitFor();
+    await f.page.locator('#detail-body .badge.success').waitFor();
+    await check(f,'open running detail follows completion without reopening the dialog');
 
     f=await fixture(); await waitRunning(f.page);
     assert.equal(await f.page.locator('#filter option[value="cancelled"]').count(),0);

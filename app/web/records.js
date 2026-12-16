@@ -85,10 +85,14 @@ function updateHistorySelection() {
 function renderRunMonitor() {
   const active = testingState?.timeline.find(run => run.id === testingState.running);
   const summary = testingState?.stopping ? '正在停止测试…' : testingState?.preparing ? '正在准备生成…' : active ? `正在生成 #${active.id} · ${active.model} · ${active.effort}` : testingState?.settings.enabled ? '等待下一轮测试' : testingState?.settings.pause_reason || '测试已暂停';
-  const queued = testingState?.queued_nodes?.length || 0;
+  const queued = testingState?.queued_runs ?? testingState?.queued_nodes?.length ?? 0;
   $('admin-run-progress').textContent = PelicanLive.fresh() ? summary + (active ? ` · 已耗时 ${recordDuration(active)}` : '') + (queued ? ` · 排队 ${queued} 项` : '') : '服务未连接，任务状态待确认';
-  const statItems = runStats ? [['请求成功率',runStats.rate === null ? '—' : `${runStats.rate}%`],['请求总数（成功 + 失败）',runStats.total],['请求成功',runStats.success],['请求失败',runStats.failed],['手动取消（不计入）',runStats.cancelled],['生成中 / 排队（不计入）',runStats.running]] : [];
-  $('admin-stats').innerHTML = statItems.map(([name,value]) => `<div><span>${name}</span><strong>${value}</strong></div>`).join('');
+  const statsKey = JSON.stringify(runStats);
+  if ($('admin-stats').dataset.signature !== statsKey) {
+    $('admin-stats').dataset.signature = statsKey;
+    const statItems = runStats ? [['请求成功率',runStats.rate === null ? '—' : `${runStats.rate}%`],['请求总数（成功 + 失败）',runStats.total],['请求成功',runStats.success],['请求失败',runStats.failed],['手动取消（不计入）',runStats.cancelled],['生成中 / 排队（不计入）',runStats.running]] : [];
+    $('admin-stats').innerHTML = statItems.map(([name,value]) => `<div><span>${name}</span><strong>${value}</strong></div>`).join('');
+  }
   const signature = JSON.stringify([runHistory, codexFingerprint]);
   if ($('admin-run-history').dataset.signature !== signature) {
     $('admin-run-history').dataset.signature = signature;
@@ -105,17 +109,16 @@ async function refreshRuns(page = historyPage) {
   const sequence = ++historySequence;
   historyLoading = true; updateHistorySelection();
   try {
-    const [fresh, currentState] = await Promise.all([api(`/api/admin/runs?${historyQuery(page)}`), api('/api/state')]);
-    if (sequence !== historySequence) return;
-    applyServerState(currentState);
-    if (!authenticated) return;
+    const signature = PelicanLive.timelineKey(testingState);
+    const fresh = await api(`/api/admin/runs?${historyQuery(page)}`, undefined, {signal:AbortSignal.timeout(10000)});
+    if (sequence !== historySequence || !authenticated) return;
+    liveSignature = signature;
     runHistory = fresh.items;
     historyPage = fresh.page; historyPages = fresh.pages; historyTotal = fresh.total;
     historyOptions('history-account', [{value:'all',label:'全部账号 / 接入方式'}, ...fresh.accounts.map(account => ({value:account.value,label:`${account.label}（${account.count} 条）`})), {value:'unknown',label:'账号未记录'}, {value:'api',label:'API 节点'}]);
     historyOptions('history-model', [{value:'all',label:'全部模型'}, ...fresh.models.map(model => ({value:model,label:model}))]);
     historyOptions('history-group', [{value:'all',label:'全部循环组'}, {value:'single',label:'未分组的历史记录'}, ...fresh.groups.map(group => ({value:group,label:group}))]);
     runHistory.filter(run => run.favorite || ['running','queued'].includes(run.status)).forEach(run => selectedHistory.delete(run.id));
-    runStats = {...testingState.stats, failed:testingState.stats.errors};
     renderRunMonitor(); updateDatabaseState();
   } finally {
     if (sequence === historySequence) { historyLoading = false; updateHistorySelection(); }
@@ -268,12 +271,18 @@ async function refreshAccount(manual = false) {
     historyMessage('账号读取失败或超时，请手动刷新重试', true);
   }
   finally {
+    if (manual) PelicanLive.accountChanged();
     accountRefreshing = false;
     $('account-refresh').disabled = false;
     $('account-refresh').textContent = '同步账号';
     renderRunMonitor();
   }
 }
+addEventListener('pelican-account-changed', () => {
+  if (!authenticated || accountRefreshing) return;
+  accountInitialReadDone = false;
+  void refreshAccount();
+});
 $('logout').addEventListener('click', async () => {
   try { await api('/api/auth/logout', {}); requireLogin(); }
   catch (error) { historyMessage(error.message, true); }
@@ -286,9 +295,8 @@ PelicanLive.start(value => {
   $('records-sync').textContent = '已连接 · 每秒同步生成进度';
   applyServerState(value);
   if (entering) void refreshAccount();
-  const signature = JSON.stringify([value.timeline.map(run => [run.id,run.status,run.finished,run.favorite]), value.stats]);
+  const signature = PelicanLive.timelineKey(value);
   if (signature !== liveSignature && !historyLoading && !busy && !historySelecting) {
-    liveSignature = signature;
     refreshRuns().catch(error => historyMessage(error.message, true));
   }
 }, error => {
@@ -296,9 +304,10 @@ PelicanLive.start(value => {
   document.querySelectorAll('[data-live-duration]').forEach(element => {
     if (testingState?.timeline.find(run => run.id === Number(element.dataset.liveDuration))?.status === 'running') element.textContent = '耗时待同步';
   });
-  codexFingerprint = '';
   renderRunMonitor(); updateDatabaseState();
 });
 setInterval(() => {
+  // Time filters can expire without writes. Legacy servers have no revision.
+  if (testingState?.timeline_tag && $('history-period').value === 'all') return;
   if (authenticated && !busy && !historyLoading && !historySelecting) refreshRuns().catch(error => historyMessage(error.message, true));
 }, 5000);

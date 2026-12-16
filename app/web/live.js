@@ -83,6 +83,28 @@ window.PelicanLive = (() => {
     if (error?.kind === 'retry') return '状态同步失败 · 正在自动重试';
     return '服务连接中断 · 正在自动重连';
   }
+  function timelineKey(value) {
+    return value.timeline_tag ?? JSON.stringify(value.timeline.map(r => [r.id,r.started,r.status,r.finished,r.favorite]));
+  }
+  async function readState(signal) {
+    const previous = snapshot;
+    const headers = {'X-Pelican-Timeline':previous?.timeline_tag || 'initial'};
+    const response = await fetch('/api/state', {cache:'no-store', credentials:'same-origin', headers, signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const value = await response.json();
+    if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
+    // Only reuse a timeline explicitly confirmed by this response. No persisted state.
+    if (value.timeline_tag && !Array.isArray(value.timeline)) {
+      if (value.timeline_tag !== previous?.timeline_tag || !Array.isArray(previous.timeline)) {
+        throw new Error('时间线版本不匹配');
+      }
+      rememberTimes(value);
+      value.timeline = previous.timeline;
+    } else {
+      rememberTimes(value);
+    }
+    return value;
+  }
   async function refresh() {
     if (pageLeaving || pending || !listeners.length) return pending;
     clearTimeout(timer);
@@ -96,12 +118,8 @@ window.PelicanLive = (() => {
     const abort = setTimeout(() => requestController.abort(), 10000);
     pending = (async () => {
       try {
-        const response = await fetch('/api/state', {cache:'no-store', credentials:'same-origin', signal:requestController.signal});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const value = await response.json();
+        const value = await readState(requestController.signal);
         if (version !== revision) return;
-        if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
-        rememberTimes(value);
         snapshot = value; connected = true; receivedAt = performance.now(); failures = 0;
         void presence();
         // A broken rendering callback is not a network disconnection.
@@ -142,11 +160,16 @@ window.PelicanLive = (() => {
   if (channel) channel.onmessage = event => event.data === 'account-changed' ? accountChanged(false) : invalidate(false);
   addEventListener('focus', () => invalidate(false));
   addEventListener('pagehide', leavePage);
-  addEventListener('pageshow', () => { pageLeaving=false; lastPresence=-Infinity; invalidate(false); });
+  addEventListener('pageshow', () => {
+    if (!pageLeaving) return;
+    pageLeaving=false; lastPresence=-Infinity; invalidate(false);
+  });
   addEventListener('visibilitychange', () => { if (!document.hidden) invalidate(false); });
   return {
     date,
     rememberTimes,
+    timelineKey,
+    readState,
     start(state, error) { listeners.push({state, error}); void refresh(); },
     invalidate,
     accountChanged,

@@ -45,9 +45,8 @@ async function toggleFavorite(id, favorite) {
   favoriteBusy.add(id);
   document.querySelectorAll(`[data-favorite-run="${id}"]`).forEach(button => button.disabled = true);
   try {
-    const result = await deleteApi(`/api/admin/runs/${id}/favorite`, {favorite});
+    const result = await api(`/api/admin/runs/${id}/favorite`, {favorite});
     if (result.favorite) selectedRuns.delete(id);
-    while (polling) await new Promise(resolve => setTimeout(resolve, 50));
     await refresh();
     if ($('detail-dialog').open && $('detail-body').dataset.runId === String(id)) await showDetail(id);
     operationMessage(result.favorite ? '已收藏，取消收藏前不能删除。' : '已取消收藏，现在可以删除。');
@@ -88,9 +87,6 @@ async function api(path, body, options = {}) {
   }
 }
 
-async function deleteApi(path, body) {
-  return api(path, body);
-}
 function cleanRunIds(ids) {
   return [...new Set((Array.isArray(ids) ? ids : [ids]).filter(id => Number.isSafeInteger(id) && id > 0))];
 }
@@ -119,7 +115,7 @@ function renderAccountFilter(accounts = []) {
   select.value = current;
 }
 async function refreshAuth() {
-  const status = await deleteApi('/api/auth/status');
+  const status = await api('/api/auth/status');
   adminAuthenticated = Boolean(status.authenticated);
   renderAuthState();
   return status;
@@ -155,7 +151,7 @@ async function deleteRuns(ids) {
   let deleted = 0;
   for (let offset = 0; offset < ids.length; offset += 500) {
     const batch = ids.slice(offset, offset + 500);
-    const result = await deleteApi('/api/admin/runs/delete', {ids:batch, account:pendingDeleteAccount});
+    const result = await api('/api/admin/runs/delete', {ids:batch, account:pendingDeleteAccount});
     if (result.deleted !== batch.length) throw new Error('部分记录未删除，请刷新后重试');
     deleted += result.deleted;
     const removed = new Set(batch);
@@ -170,7 +166,6 @@ async function deleteRuns(ids) {
   }
   detailSequence++;
   if ($('detail-dialog').open) $('detail-dialog').close();
-  while (polling) await new Promise(resolve => setTimeout(resolve, 50));
   await refresh(galleryPage);
   return {deleted};
 }
@@ -344,7 +339,7 @@ $('cleanup-empty-runs').addEventListener('click', async () => {
   updateSelectionControls();
   $('cleanup-empty-runs').textContent = '正在清理…';
   try {
-    const result = await deleteApi('/api/admin/runs/cleanup', {});
+    const result = await api('/api/admin/runs/cleanup', {});
     const removed = new Set(result.ids);
     result.ids.forEach(id => selectedRuns.delete(id));
     pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
@@ -369,8 +364,8 @@ $('gallery-current-group').addEventListener('change', async () => {
   if (!id || groupSelecting) { renderTestingControls(); return; }
   groupSelecting = true; renderTestingControls();
   try {
-    const selected = await deleteApi(`/api/admin/groups/${id}/select`, {});
-    acceptServerState(await api('/api/state'));
+    const selected = await api(`/api/admin/groups/${id}/select`, {});
+    acceptServerState(await PelicanLive.readState(AbortSignal.timeout(10000)));
     operationMessage(`已切换到「${selected.active_group_name}」，仍保持暂停，点击开始后运行。`);
   } catch (error) { operationMessage(error.message, true); }
   finally { groupSelecting = false; renderTestingControls(); }
@@ -383,9 +378,8 @@ async function controlTesting(operation) {
   testingStopping = operation === 'stop';
   testingBusy = true; renderTestingControls();
   try {
-    const result = await deleteApi(operation === 'once' ? '/api/admin/run' : `/api/admin/testing/${operation}`, {});
+    const result = await api(operation === 'once' ? '/api/admin/run' : `/api/admin/testing/${operation}`, {});
     if (sequence !== testingSequence) return;
-    while (polling) await new Promise(resolve => setTimeout(resolve, 50));
     await refresh();
     operationMessage(operation === 'once' ? `已提交单次生成 #${result.id}，完成后停止。` : operation === 'start' ? '已按当前循环组开始生成。' : '已暂停生成，当前任务已取消，后续任务已暂停。');
   } catch (error) {
@@ -446,18 +440,23 @@ function updateClock() {
   $('countdown').textContent = left ? `${String(Math.floor(left / 60)).padStart(2,'0')} : ${String(left % 60).padStart(2,'0')}` : state.running ? '生成中' : '即将开始';
 }
 
+let timelineSignature;
 function renderTimeline() {
   const minutes = 30;
   const interval = minutes * 60;
-  const count = Math.ceil(86400 / interval);
   const end = (Math.floor(state.server_time / interval) + 1) * interval;
+  const signature = end + ':' + PelicanLive.timelineKey(state);
+  if (signature === timelineSignature) return;
+  const count = 86400 / interval + Number(state.timeline.some(r => r.started < end - 86400));
+  const first = end - count * interval, buckets = Array.from({length:count}, () => []);
+  for (const run of state.timeline) buckets[Math.floor((run.started-first) / interval)]?.push(run);
   $('timeline-summary').textContent = `按请求开始时间汇总 · ${count} 个时段`;
   $('timeline-interval').textContent = `每个色块 = ${minutes} 分钟`;
   $('timeline').style.gridTemplateColumns = `repeat(${count}, minmax(8px, 1fr))`;
   const fragments = document.createDocumentFragment();
   for (let i = 0; i < count; i++) {
     const start = end - (count - i) * interval;
-    const group = state.timeline.filter(r => r.started >= start && r.started < start + interval);
+    const group = buckets[i];
     const status = ['running', 'error', 'cancelled', 'success'].find(s => group.some(r => r.status === s)) || 'empty';
     const button = document.createElement('button');
     button.className = status;
@@ -467,6 +466,7 @@ function renderTimeline() {
     fragments.append(button);
   }
   $('timeline').replaceChildren(fragments);
+  timelineSignature = signature;
 }
 
 function showSlot(start, group) {
@@ -476,13 +476,6 @@ function showSlot(start, group) {
   $('detail-body').innerHTML = group.length ? group.map(r => `<button class="history-row" data-run="${r.id}"><span>${date(r.started)} · ${r.source === 'manual' ? '手动' : r.source === 'retry' ? '重试' : '定时'} · ${escapeHTML(r.model)} · ${formatDuration(r)}</span>${badge(r.status)}</button>`).join('') : '<p class="empty-slot">这个时段没有生成记录。</p>';
   $('detail-body').querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => showDetail(Number(button.dataset.run))));
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
-}
-
-function imageURL(id) { return `/api/runs/${id}/svg`; }
-
-async function attachImage(img, id) {
-  try { img.src = await imageURL(id); }
-  catch { img.alt = '动画加载失败，请刷新重试'; }
 }
 
 function renderGallery() {
@@ -506,14 +499,13 @@ function renderGallery() {
     const preview = r.has_html
       ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
       : r.has_svg
-      ? `<img data-image="${r.id}" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
+      ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
       : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '模型正在创作' : '暂无可预览的动画'}</span>`;
     return heading + `<article class="run-card"><label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> 选择 #${r.id}</label><button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看结果 ↗</span></button><div class="card-body"><div class="card-top"><time>${date(r.started)}</time>${badge(r.status)}</div><p>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</p>${adminAuthenticated ? `<p class="record-account">${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</p>` : ''}<p class="card-model">${escapeHTML(r.model)} · ${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p><p>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} · 鹈鹕骑行动画</p><div class="card-actions">${svgDownload(r)}${favoriteButton(r)}<button class="button secondary delete-run" type="button" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div></div></article>`;
   }).join('');
   $('gallery').querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => showDetail(Number(button.dataset.run))));
   $('gallery').querySelectorAll('[data-delete-run]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); askDelete(Number(button.dataset.deleteRun)); }));
   $('gallery').querySelectorAll('[data-favorite-run]').forEach(button => button.addEventListener('click', () => toggleFavorite(Number(button.dataset.favoriteRun), button.getAttribute('aria-pressed') !== 'true')));
-  $('gallery').querySelectorAll('[data-image]').forEach(img => attachImage(img, Number(img.dataset.image)));
   updateSelectionControls();
   $('gallery').dataset.signature = signature;
 }
@@ -530,7 +522,7 @@ async function showDetail(id) {
     $('detail-title').textContent = `鹈鹕动画 · ${date(r.started)}`;
     $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的鹈鹕骑行 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<details open><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details><div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
     $('delete-detail').addEventListener('click', () => askDelete(id));
-    if ($('detail-image')) attachImage($('detail-image'), id);
+    if ($('detail-image')) $('detail-image').src = `/api/runs/${id}/svg`;
     $('detail-body').querySelector('[data-favorite-run]')?.addEventListener('click', () => toggleFavorite(id, !r.favorite));
   } catch (error) {
     if (sequence === detailSequence) { $('detail-title').textContent = '无法读取记录'; $('detail-body').textContent = error.message; }
@@ -706,7 +698,7 @@ $('delete-login-link').addEventListener('click', () => {
 });
 $('gallery-logout').addEventListener('click', async () => {
   try {
-    await deleteApi('/api/auth/logout', {});
+    await api('/api/auth/logout', {});
     adminAuthenticated = false;
     renderAuthState();
     operationMessage('已退出管理登录。');
@@ -724,6 +716,9 @@ function acceptServerState(value) {
     renderAuthState();
   }
   renderState();
+  const detail = $('detail-body'), openRun = Number(detail.dataset.runId);
+  if ($('detail-dialog').open && detail.querySelector('.detail-meta .running, .detail-meta .queued') &&
+      value.timeline.some(r => r.id === openRun && !['running','queued'].includes(r.status))) void showDetail(openRun);
   for (const element of document.querySelectorAll('[data-live-duration]')) {
     const id = Number(element.dataset.liveDuration);
     const run = value.timeline.find(run => run.id === id) || records.find(run => run.id === id);
@@ -734,7 +729,7 @@ PelicanLive.start(value => {
   acceptServerState(value);
   $('connection').textContent = '已连接 · 每秒从服务端同步状态';
   $('connection').className = 'connection online';
-  liveRecordSignature = JSON.stringify([value.authenticated, value.settings, value.timeline.map(run => [run.id,run.status,run.finished,run.favorite])]);
+  liveRecordSignature = JSON.stringify([value.authenticated, PelicanLive.timelineKey(value)]);
   if (liveRecordSignature !== displayedRecordSignature && !polling && galleryRetryTimer === null) {
     void refresh();
   }

@@ -117,9 +117,9 @@ def with_local_times(value):
     stamps = [value.get(key) for key in ('started', 'finished', 'submitted', 'created', 'checked_at', 'next_run', 'server_time')]
     now = value.get('server_time')
     if isinstance(now, (int, float)) and math.isfinite(now) and now > 0:
-        # The public timeline uses 48 half-hour buckets, including empty ones.
+        # Also label the partial first half hour at the rolling 24-hour boundary.
         end = (int(now // 1800) + 1) * 1800
-        stamps.extend(range(end - 86400, end, 1800))
+        stamps.extend(range(end - 86400 - 1800, end, 1800))
     labels = {}
     for stamp in stamps:
         if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or stamp <= 0:
