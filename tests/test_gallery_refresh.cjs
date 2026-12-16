@@ -38,7 +38,18 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
           stats:{total:0,success:0,completed:0,errors:0,rate:null},timeline:f.items,running:f.items.find(r=>r.status==='running')?.id,queued_nodes:[]});
         if (url.pathname==='/api/runs/405') return reply(f.items.find(item=>item.id===405));
         if (url.pathname==='/api/auth/status') { if(f.auth) await f.auth.promise; return reply({authenticated:true}); }
-        if (url.pathname==='/api/guest/results') { if(f.guests) await f.guests.promise; return reply([]); }
+        if (url.pathname==='/api/guest/results') {
+          if(f.guests) await f.guests.promise;
+          return reply(f.job ? [f.job] : []);
+        }
+        if (url.pathname==='/api/guest/run') {
+          f.job={id:'test-job',status:'queued',model:'fixture',protocol:'chat',submitted:Date.now()/1000};
+          return reply(f.job);
+        }
+        if (url.pathname==='/api/guest/results/test-job') {
+          f.job={...f.job,status:'success',output:'completed fixture',started:f.job.submitted,finished:Date.now()/1000};
+          return reply(f.job);
+        }
         if (url.pathname==='/api/runs') {
           f.reads++; f.active++; f.maxActive=Math.max(f.maxActive,f.active);
           const items=structuredClone(f.items).filter(run=>run.status!=='cancelled'), hold=f.hold;
@@ -73,6 +84,22 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     await waitFinished(f.page);
     await check(f,'completion appears while guest and login-status reads are stalled');
     guestGate.release(); authGate.release();
+
+    f=await fixture({items:[run(405,'success')]});
+    await waitFinished(f.page);
+    const preview=await f.page.locator('[data-run="405"] iframe').elementHandle();
+    f.items.unshift(run(406));
+    await f.page.locator('[data-run="406"]').waitFor();
+    assert.ok(await preview.evaluate(frame=>frame.isConnected),'existing preview remains mounted after insert');
+    f.items[1].favorite=true;
+    await f.page.locator('[data-favorite-run="405"][aria-pressed="true"]').waitFor();
+    assert.ok(await preview.evaluate(frame=>frame.isConnected),'favorite changes cannot restart another animation');
+    await f.page.locator('#base-url').fill('https://example.com/v1');
+    await f.page.locator('#api-key').fill('fixture');
+    await f.page.locator('#run').click();
+    await f.page.locator('#guest-results .badge.success').waitFor();
+    assert.match(await f.page.locator('#guest-results pre').textContent(),/completed fixture/);
+    await check(f,'stable previews and prompt guest completion without refreshing the gallery');
 
     f=await fixture(); await waitRunning(f.page);
     const slot=f.page.locator('#timeline button.running');

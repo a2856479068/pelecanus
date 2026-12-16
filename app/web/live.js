@@ -94,15 +94,13 @@ window.PelicanLive = (() => {
     const value = await response.json();
     if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
     // Only reuse a timeline explicitly confirmed by this response. No persisted state.
-    if (value.timeline_tag && !Array.isArray(value.timeline)) {
-      if (value.timeline_tag !== previous?.timeline_tag || !Array.isArray(previous.timeline)) {
-        throw new Error('时间线版本不匹配');
-      }
-      rememberTimes(value);
-      value.timeline = previous.timeline;
-    } else {
-      rememberTimes(value);
+    const reuse = value.timeline_tag && !Array.isArray(value.timeline);
+    if (reuse && (value.timeline_tag !== previous?.timeline_tag || !Array.isArray(previous.timeline))) {
+      throw new Error('时间线版本不匹配');
     }
+    signal?.throwIfAborted();
+    rememberTimes(value);
+    if (reuse) value.timeline = previous.timeline;
     return value;
   }
   async function refresh() {

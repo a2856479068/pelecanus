@@ -232,7 +232,6 @@ function updateSelectionControls() {
 }
 async function resumeDeleteAfterLogin() {
   try {
-    await refreshAuth();
     const saved = JSON.parse(sessionStorage.getItem(pendingDeleteKey) || 'null');
     sessionStorage.removeItem(pendingDeleteKey);
     if (!saved || Date.now() - saved.at > 10 * 60 * 1000 || !Array.isArray(saved.ids)) return;
@@ -440,76 +439,6 @@ function updateClock() {
   $('countdown').textContent = left ? `${String(Math.floor(left / 60)).padStart(2,'0')} : ${String(left % 60).padStart(2,'0')}` : state.running ? '生成中' : '即将开始';
 }
 
-let timelineSignature;
-function renderTimeline() {
-  const minutes = 30;
-  const interval = minutes * 60;
-  const end = (Math.floor(state.server_time / interval) + 1) * interval;
-  const signature = end + ':' + PelicanLive.timelineKey(state);
-  if (signature === timelineSignature) return;
-  const count = 86400 / interval + Number(state.timeline.some(r => r.started < end - 86400));
-  const first = end - count * interval, buckets = Array.from({length:count}, () => []);
-  for (const run of state.timeline) buckets[Math.floor((run.started-first) / interval)]?.push(run);
-  $('timeline-summary').textContent = `按请求开始时间汇总 · ${count} 个时段`;
-  $('timeline-interval').textContent = `每个色块 = ${minutes} 分钟`;
-  $('timeline').style.gridTemplateColumns = `repeat(${count}, minmax(8px, 1fr))`;
-  const fragments = document.createDocumentFragment();
-  for (let i = 0; i < count; i++) {
-    const start = end - (count - i) * interval;
-    const group = buckets[i];
-    const status = ['running', 'error', 'cancelled', 'success'].find(s => group.some(r => r.status === s)) || 'empty';
-    const button = document.createElement('button');
-    button.className = status;
-    button.title = `${date(start)} · ${group.length} 次请求 · ${labels[status] || '无记录'}`;
-    button.setAttribute('aria-label', button.title + '，查看详情');
-    button.addEventListener('click', () => showSlot(start, group));
-    fragments.append(button);
-  }
-  $('timeline').replaceChildren(fragments);
-  timelineSignature = signature;
-}
-
-function showSlot(start, group) {
-  if (group.length === 1) { showDetail(group[0].id); return; }
-  detailSequence++;
-  $('detail-title').textContent = `${date(start)} · ${group.length} 次生成`;
-  $('detail-body').innerHTML = group.length ? group.map(r => `<button class="history-row" data-run="${r.id}"><span>${date(r.started)} · ${r.source === 'manual' ? '手动' : r.source === 'retry' ? '重试' : '定时'} · ${escapeHTML(r.model)} · ${formatDuration(r)}</span>${badge(r.status)}</button>`).join('') : '<p class="empty-slot">这个时段没有生成记录。</p>';
-  $('detail-body').querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => showDetail(Number(button.dataset.run))));
-  if (!$('detail-dialog').open) $('detail-dialog').showModal();
-}
-
-function renderGallery() {
-  const visible = records;
-  records.filter(run => !selectableRun(run)).forEach(run => selectedRuns.delete(run.id));
-  updateSelectionControls();
-  const filtered = ['filter', 'protocol-filter', 'source-filter', 'effort-filter', 'svg-filter', 'account-filter', 'favorite-filter']
-    .some(id => $(id).value !== 'all');
-  $('empty-state').hidden = galleryTotal > 0 || filtered;
-  $('filter-empty').hidden = galleryTotal > 0 || !filtered;
-  $('gallery-page').textContent = `第 ${galleryPage} / ${galleryPages} 页 · 共 ${galleryTotal} 条`;
-  $('previous-page').disabled = polling || galleryPage <= 1;
-  $('next-page').disabled = polling || galleryPage >= galleryPages;
-  const signature = JSON.stringify([adminAuthenticated, $('group-filter').value, visible.map(r => [r.id, r.status, r.has_svg, r.has_html, r.finished, r.favorite, r.group_key, r.account_label, r.account_fingerprint])]);
-  if ($('gallery').dataset.signature === signature) return;
-  let lastGroup = null;
-  $('gallery').innerHTML = visible.map(r => {
-    const heading = $('group-filter').value !== 'none' && r.group_key !== lastGroup
-      ? `<h3 class="gallery-group-title">${escapeHTML(r.group_key)}<span>${visible.filter(item => item.group_key === r.group_key).length} 条</span></h3>` : '';
-    lastGroup = r.group_key;
-    const preview = r.has_html
-      ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
-      : r.has_svg
-      ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
-      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '模型正在创作' : '暂无可预览的动画'}</span>`;
-    return heading + `<article class="run-card"><label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> 选择 #${r.id}</label><button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看结果 ↗</span></button><div class="card-body"><div class="card-top"><time>${date(r.started)}</time>${badge(r.status)}</div><p>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</p>${adminAuthenticated ? `<p class="record-account">${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</p>` : ''}<p class="card-model">${escapeHTML(r.model)} · ${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p><p>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} · 鹈鹕骑行动画</p><div class="card-actions">${svgDownload(r)}${favoriteButton(r)}<button class="button secondary delete-run" type="button" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div></div></article>`;
-  }).join('');
-  $('gallery').querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => showDetail(Number(button.dataset.run))));
-  $('gallery').querySelectorAll('[data-delete-run]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); askDelete(Number(button.dataset.deleteRun)); }));
-  $('gallery').querySelectorAll('[data-favorite-run]').forEach(button => button.addEventListener('click', () => toggleFavorite(Number(button.dataset.favoriteRun), button.getAttribute('aria-pressed') !== 'true')));
-  updateSelectionControls();
-  $('gallery').dataset.signature = signature;
-}
-
 async function showDetail(id) {
   const sequence = ++detailSequence;
   $('detail-body').dataset.runId = String(id);
@@ -537,7 +466,6 @@ function refresh(page = galleryPage) {
   polling = true;
   $('refresh').disabled = true; $('previous-page').disabled = true; $('next-page').disabled = true;
   document.querySelectorAll('.gallery-filters select').forEach(select => select.disabled = true);
-  void refreshGuestResults();
   galleryRefreshPromise = refreshGalleryQueue().finally(() => {
     polling = false; $('refresh').disabled = false;
     updateSelectionControls(); renderGallery();
@@ -581,7 +509,8 @@ async function refreshGalleryQueue() {
 }
 
 async function refreshGuestResults() {
-  if (guestPolling || state?.settings.guest_enabled === false) return;
+  if (state?.settings.guest_enabled !== true) return;
+  if (guestPolling) { guestPending = true; return; }
   guestPolling = true;
   try {
     renderGuestResults(await api('/api/guest/results'));
@@ -589,11 +518,14 @@ async function refreshGuestResults() {
   } catch (error) {
     $('guest-refresh-status').textContent = `访客记录更新失败：${error.message}，稍后自动重试。`;
     $('guest-refresh-status').hidden = false;
-  } finally { guestPolling = false; }
+  } finally {
+    guestPolling = false;
+    if (guestPending) { guestPending = false; void refreshGuestResults(); }
+  }
 }
 
 privacy.bind(document);
-let guestSignature = "";
+let guestSignature = "", guestPending = false;
 $('guest-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (guestBusy || !$('guest-form').reportValidity()) return;
@@ -603,8 +535,8 @@ $('guest-form').addEventListener('submit', async event => {
   message('正在提交独立生成任务…');
   try {
     const result = await api('/api/guest/run', values);
-    guestSignature = '';
-    await refresh();
+    void refreshGuestResults();
+    if (['queued','running'].includes(result.status)) void followGuest(result);
     message(`生成任务 #${result.id} 已提交`);
   } catch (error) { message(error.message, true); }
   finally {
@@ -614,6 +546,18 @@ $('guest-form').addEventListener('submit', async event => {
     $('run').textContent = state?.settings.guest_enabled === false ? '访客生成暂未开放' : '生成一个鹈鹕动画';
   }
 });
+
+async function followGuest(result) {
+  // Poll just the submitted job while it is active, not all previous documents.
+  while (state?.settings.guest_enabled && ['queued','running'].includes(result.status)) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (!state?.settings.guest_enabled) return;
+    try {
+      result = await api(`/api/guest/results/${encodeURIComponent(result.id)}`);
+    } catch { break; } // The regular history refresh also recovers missed results.
+  }
+  void refreshGuestResults();
+}
 
 function renderGuestResults(results) {
   const signature = JSON.stringify(results);
@@ -644,7 +588,7 @@ function addGuestResult(result) {
   $('guest-results').append(card);
 }
 
-$('refresh').addEventListener('click', () => refresh());
+$('refresh').addEventListener('click', () => { void refresh(); void refreshGuestResults(); });
 ['filter','protocol-filter','source-filter','effort-filter','svg-filter','group-filter','account-filter','favorite-filter'].forEach(id => {
   $(id).addEventListener('change', () => { selectedRuns.clear(); updateSelectionControls(); refresh(1); });
 });
@@ -656,7 +600,10 @@ $('delete-auth-form').addEventListener('submit', confirmDelete);
 $('delete-auth-cancel').addEventListener('click', () => { pendingDeleteIds = []; $('delete-auth-dialog').close(); });
 $('delete-auth-dialog').addEventListener('cancel', event => { if (deleteBusy) { event.preventDefault(); return; } pendingDeleteIds = []; $('delete-auth-error').textContent = ''; });
 setInterval(updateClock, 1000);
-setInterval(() => { if (!polling) void refresh(); }, 15000);
+setInterval(() => {
+  if (!state?.timeline_tag && !polling) void refresh();
+  if (state?.settings.guest_enabled) void refreshGuestResults();
+}, 15000);
 refresh();
 resumeDeleteAfterLogin();
 const linkedRun = new URLSearchParams(location.search).get('run');
@@ -710,7 +657,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 
 function acceptServerState(value) {
   if (state && value.server_time < state.server_time) return;
+  const guestOpened = value.settings.guest_enabled && !state?.settings.guest_enabled;
   state = value;
+  if (guestOpened) void refreshGuestResults();
   if (adminAuthenticated !== value.authenticated) {
     adminAuthenticated = Boolean(value.authenticated);
     renderAuthState();

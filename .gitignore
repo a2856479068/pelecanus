@@ -33,6 +33,7 @@
 !/app/web/admin.html
 !/app/web/records.html
 !/app/web/app.js
+!/app/web/gallery.js
 !/app/web/live.js
 !/app/web/admin.js
 !/app/web/records.js
