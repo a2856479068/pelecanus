@@ -10,7 +10,7 @@ function filterGroups() {
   $('group-no-match').hidden = !cards.length || cards.some(card => !card.hidden);
 }
 function chooseEditor(group) {
-  if (groupBusy || (groupDirty && !confirm('当前循环组还有未保存的更改，确认放弃并切换？'))) return;
+  if (groupBusy || (groupDirty && !confirm('放弃未保存的更改？'))) return;
   editGroup(group);
   $('loop-group-name').focus({preventScroll:true});
   if (matchMedia('(max-width:900px)').matches) $('loop-group-form').scrollIntoView({block:'start'});
@@ -45,7 +45,7 @@ function fillPairEfforts(row, preferred) {
   }
   const note = row.querySelector('.pair-warning');
   note.hidden = !preferred || allowed.includes(preferred);
-  note.textContent = note.hidden ? '' : `${row.querySelector('[data-group-model]').value} · ${preferred} 当前不可用，请同步账号或调整组合。`;
+  note.textContent = note.hidden ? '' : `${row.querySelector('[data-group-model]').value} · ${preferred} 暂不可用`;
   select.value = preferred || (allowed.includes(model?.default_effort) ? model.default_effort : allowed[0]) || '';
 }
 function addGroupPair(pair = {}) {
@@ -93,7 +93,7 @@ function updateGroupSummary() {
   const supported = config?.group_schedule_version >= 2;
   const valid = supported && countsValid && !conflicts && pairs.length > 0 && pairs.every(pair => codexCombinations.some(allowed => allowed.model === pair.model && allowed.effort === pair.effort));
   $('group-selection-summary').textContent = !supported ? '请重启程序后设置模型循环次数。'
-    : !codexModels.length ? '请先同步账号模型列表。'
+    : !codexModels.length ? '请先同步账号与模型'
     : !countsValid ? '循环次数需为 1–1000 的整数，默认 1 次。'
     : conflicts ? '同一模型与强度的次数不一致，请合并为一行。' : valid
     ? `${unique.size} 个模型组合 · 每轮共 ${[...unique.values()].reduce((sum, count) => sum + count, 0)} 次${unique.size < pairs.length ? '（重复组合只保存一次）' : ''}`
@@ -118,16 +118,16 @@ function editGroup(group = null) {
 }
 function markEditingGroup() {
   $('group-editor-mode').textContent = editingGroupId === null ? '新建配置'
-    : editingGroupId === config?.active_group_id ? '当前运行组 · 编辑配置' : '编辑配置';
+    : editingGroupId === config?.active_group_id ? '当前组' : '编辑中';
   const note = $('editing-note');
   note.hidden = !config?.active_group_name || editingGroupId === config.active_group_id;
-  note.textContent = note.hidden ? '' : `运行组仍为「${config.active_group_name}」，保存此处配置不会切换运行组。`;
+  note.textContent = note.hidden ? '' : `运行组仍为「${config.active_group_name}」`;
   for (const card of $('loop-group-list').querySelectorAll('.loop-group-card')) {
     const editing = Number(card.dataset.groupId) === editingGroupId;
     card.classList.toggle('is-editing', editing);
     const button = card.querySelector('[data-edit-group]');
     button.setAttribute('aria-pressed', String(editing));
-    button.textContent = editing ? '编辑中' : '编辑';
+    button.textContent = editing ? '已选' : '编辑';
   }
 }
 function renderGroups() {
@@ -136,28 +136,8 @@ function renderGroups() {
     const current = group.id === config?.active_group_id;
     const unavailable = codexModels.length && group.members.some(pair => !codexCombinations.some(allowed => allowed.model === pair.model && allowed.effort === pair.effort));
     return `<article class="loop-group-card" data-group-id="${group.id}"><div class="group-card-heading"><h3>${escapeHTML(group.name)}</h3><span class="badge ${current ? 'success' : 'neutral'}">${current ? '当前组' : group.enabled ? '已启用' : '已停用'}</span></div><p class="group-card-meta">${group.members.length} 个模型 · 每轮 ${group.members.reduce((sum, pair) => sum + (pair.repeat_count ?? 1), 0)} 次 · 间隔 ${group.interval_seconds ?? 1800} 秒</p><p class="group-card-models">${group.members.map(pair => `${escapeHTML(pair.model)} · ${escapeHTML(pair.effort)} ×${escapeHTML(pair.repeat_count ?? 1)}`).join('<br>')}</p>${unavailable ? '<p class="group-card-warning">部分模型在当前账号不可用，请编辑。</p>' : ''}<div class="action-buttons"><button class="button secondary" type="button" data-edit-group="${group.id}">编辑</button><button class="button secondary" type="button" data-toggle-group="${group.id}">${group.enabled ? '停用' : '启用'}</button><button class="button secondary delete-art-button" type="button" data-delete-group="${group.id}">删除组</button></div></article>`;
-  }).join('') : '<div class="group-list-empty"><b>还没有循环组</b><p>在右侧添加模型并保存，<br>一个模型就可以开始。</p></div>';
+  }).join('') : '<div class="group-list-empty"><b>还没有循环组</b><p>添加模型并保存即可。</p></div>';
   $('loop-group-list').querySelectorAll('button').forEach(button => { button.disabled = groupBusy; });
   markEditingGroup();
   filterGroups();
-}
-function renderCurrentGroup() {
-  const select = $('current-group');
-  const groups = loopGroups;
-  const signature = JSON.stringify(groups);
-  if (select.dataset.signature !== signature) {
-    select.replaceChildren(new Option('请选择循环组', ''), ...groups.map(group => {
-      const option = new Option(`${group.name}${group.enabled ? '' : '（已停用）'}`, group.id);
-      option.disabled = !group.enabled || !group.members.length;
-      return option;
-    }));
-    select.dataset.signature = signature;
-  }
-  select.value = String(config?.active_group_id ?? '');
-  const active = config?.enabled || testingState?.running || testingState?.preparing || testingState?.stopping || testingState?.queued_nodes?.length;
-  select.disabled = !PelicanLive.fresh() || !config?.group_schedule_version || busy || groupSelecting || Boolean(active);
-  $('current-group-hint').textContent = !config?.group_schedule_version ? '本次更新需重启程序后使用循环组选择。'
-    : active ? '请先暂停生成，等待当前任务收尾后再切换。'
-    : config?.active_group_name ? `每张结束后等待 ${PelicanLive.interval(config.interval_seconds)}，切换组后仍暂停。`
-    : '请先保存并选择循环组，一个模型也可以成组。';
 }

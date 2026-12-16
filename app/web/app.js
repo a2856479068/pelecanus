@@ -1,4 +1,3 @@
-const $ = (id) => document.getElementById(id);
 const labels = {success:'请求成功', error:'请求失败', cancelled:'手动取消', queued:'排队中', running:'生成中'};
 const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date = (seconds, full = false) => PelicanLive.date(seconds, full);
@@ -27,13 +26,12 @@ function formatDuration(run, now = PelicanLive.now()) {
 }
 
 const selectedRuns = new Set();
-const pendingDeleteKey = 'pelican-pending-delete';
 let pendingDeleteAccount = 'all';
 const favoriteBusy = new Set();
 
 function favoriteButton(run) {
-  if (!adminAuthenticated) return run.favorite ? '<span class="favorite-label">★ 已收藏 · 删除保护</span>' : '';
-  return `<button class="button secondary favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" ${favoriteBusy.has(run.id) || ['running','queued'].includes(run.status) ? 'disabled' : ''}>${run.favorite ? '★ 取消收藏' : '☆ 收藏'}</button>`;
+  if (!adminAuthenticated) return run.favorite ? '<span class="favorite-label">★ 已收藏</span>' : '';
+  return `<button class="button secondary favorite-button" aria-label="${run.favorite ? '取消收藏' : '收藏'}作品 #${run.id}" title="${run.favorite ? '取消收藏' : '收藏'}" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" ${favoriteBusy.has(run.id) || ['running','queued'].includes(run.status) ? 'disabled' : ''}>${run.favorite ? '★ 取消收藏' : '☆ 收藏'}</button>`;
 }
 
 function svgDownload(run) {
@@ -46,10 +44,11 @@ async function toggleFavorite(id, favorite) {
   document.querySelectorAll(`[data-favorite-run="${id}"]`).forEach(button => button.disabled = true);
   try {
     const result = await api(`/api/admin/runs/${id}/favorite`, {favorite});
+    PelicanRecords.changed();
     if (result.favorite) selectedRuns.delete(id);
     await refresh();
     if ($('detail-dialog').open && $('detail-body').dataset.runId === String(id)) await showDetail(id);
-    operationMessage(result.favorite ? '已收藏，取消收藏前不能删除。' : '已取消收藏，现在可以删除。');
+    operationMessage(result.favorite ? '已收藏' : '已取消收藏');
   } catch (error) {
     operationMessage(error.message, true);
     if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
@@ -74,6 +73,11 @@ async function api(path, body, options = {}) {
       const error = new Error(data.error || `请求失败：${response.status}`);
       error.status = response.status;
       error.code = data.error_code;
+      if (error.status === 401 && path.startsWith('/api/admin/') && adminAuthenticated) {
+        adminAuthenticated = false;
+        renderAuthState();
+        PelicanLive.invalidate(false);
+      }
       throw error;
     }
     if (body !== undefined) PelicanLive.invalidate();
@@ -91,14 +95,17 @@ function cleanRunIds(ids) {
   return [...new Set((Array.isArray(ids) ? ids : [ids]).filter(id => Number.isSafeInteger(id) && id > 0))];
 }
 function renderAuthState() {
+  const wasSignedIn = document.body.classList.contains('authenticated');
   document.body.classList.toggle('authenticated', adminAuthenticated);
-  if (!adminAuthenticated && document.body.classList.contains('selecting')) {
+  if (wasSignedIn && !adminAuthenticated) {
     selectedRuns.clear();
-    $('batch-mode').disabled = false;
-    $('batch-mode').click();
+    if ($('gallery-content').classList.contains('selecting')) PelicanUI.setBatch($('gallery-content'), false);
+    clearWorkspace();
+    if ($('delete-auth-dialog').open) renderDeleteDialog();
   }
+  $('login-button').hidden = adminAuthenticated;
   $('gallery-logout').hidden = !adminAuthenticated;
-  $('gallery-auth-state').textContent = adminAuthenticated ? '批量选择会跳过收藏和进行中的作品' : '管理登录后可收藏和删除';
+  $('gallery-auth-state').textContent = '跳过收藏和进行中的作品';
   $('account-filter').closest('label').hidden = !adminAuthenticated;
   if (!adminAuthenticated) {
     accountSyncController?.abort();
@@ -129,10 +136,10 @@ async function refreshAuth() {
 }
 function renderDeleteDialog() {
   const count = pendingDeleteIds.length;
-  $('delete-auth-title').textContent = adminAuthenticated ? `删除 ${count} 项作品` : '请先登录管理';
+  $('delete-auth-title').textContent = adminAuthenticated ? `删除 ${count} 项作品` : '请先登录';
   $('delete-auth-description').textContent = adminAuthenticated
     ? `将永久删除所选 ${count} 项作品及对应记录（编号：${pendingDeleteIds.slice(0,12).map(id => '#' + id).join('、')}${count > 12 ? '…' : ''}）。`
-    : `已保留所选 ${count} 项作品。前往统一登录后会返回此处，再确认删除；后台与画廊共用本次登录。`;
+    : `登录后重新确认删除这 ${count} 项作品。`;
   $('delete-auth-submit').hidden = !adminAuthenticated;
   $('delete-auth-submit').disabled = deleteBusy;
   $('delete-login-link').hidden = adminAuthenticated;
@@ -173,6 +180,7 @@ async function deleteRuns(ids) {
   }
   detailSequence++;
   if ($('detail-dialog').open) $('detail-dialog').close();
+  PelicanRecords.changed();
   await refresh(galleryPage);
   return {deleted};
 }
@@ -229,34 +237,25 @@ function updateSelectionControls() {
     input.disabled = deleteBusy || selectionBusy || !records.some(run => run.id === Number(input.dataset.selectRun) && selectableRun(run));
     input.closest('.run-card').classList.toggle('selected', input.checked);
   });
-  document.querySelectorAll('[data-delete-run]').forEach(button => {
+  $('gallery').querySelectorAll('[data-delete-run]').forEach(button => {
     const run = records.find(item => item.id === Number(button.dataset.deleteRun));
     button.disabled = deleteBusy || (run && !selectableRun(run));
   });
-  document.querySelectorAll('[data-favorite-run]').forEach(button => {
+  document.querySelectorAll('#gallery [data-favorite-run], #detail-body [data-favorite-run]').forEach(button => {
     const run = records.find(item => item.id === Number(button.dataset.favoriteRun));
     button.disabled = !adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.has(Number(button.dataset.favoriteRun)) || Boolean(run && ['running','queued'].includes(run.status));
   });
 }
-async function resumeDeleteAfterLogin() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(pendingDeleteKey) || 'null');
-    sessionStorage.removeItem(pendingDeleteKey);
-    if (!saved || Date.now() - saved.at > 10 * 60 * 1000 || !Array.isArray(saved.ids)) return;
-    const ids = cleanRunIds(saved.ids);
-    ids.forEach(id => selectedRuns.add(id));
-    updateSelectionControls();
-    if (ids.length) await askDelete(ids, saved.account || 'all');
-  } catch (error) { operationMessage(error.message, true); }
-}
-
 function message(text, isError = false) {
   $('form-message').textContent = text;
   $('form-message').classList.toggle('error', isError);
 }
 
+let operationTimer;
 function operationMessage(text, isError = false) {
   const notice = $('operation-message');
+  clearTimeout(operationTimer);
+  if (text && !isError) operationTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
   notice.textContent = text;
   notice.classList.toggle('error', isError);
 }
@@ -266,25 +265,30 @@ function badge(status) { return `<span class="badge ${escapeHTML(status)}">${esc
 function renderTestingControls() {
   const active = state?.settings.enabled || state?.running || state?.preparing || state?.queued_nodes?.length;
   $('gallery-testing-controls').hidden = !adminAuthenticated;
+  const showStop = Boolean(active || state?.stopping || testingStopping);
+  $('gallery-start').hidden = !adminAuthenticated || showStop;
+  $('gallery-stop').hidden = !showStop;
   const offline = !PelicanLive.fresh();
   const needsAccount=state?.account_sync_required && state?.settings.group_requires_codex;
   const needsGroup = !state?.settings.group_schedule_version || !state?.settings.group_ready;
   $('gallery-start').disabled = offline || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
   $('gallery-stop').disabled = offline || testingStopping || !state || (!active && !state.stopping);
   $('gallery-once').disabled = offline || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
-  $('gallery-start').title = $('gallery-once').title = needsAccount ? '请先点击上方按钮，手动同步账号与模型' : '';
+  $('gallery-start').title = $('gallery-once').title = needsAccount ? '请先手动同步账号与模型' : '';
   $('gallery-sync-account').disabled = !accountSyncing && (offline || Boolean(active) || state?.stopping);
-  $('gallery-sync-account').textContent = accountSyncing ? '取消同步' : '同步账号与模型';
-  $('gallery-account-hint').textContent = accountSyncing ? '正在读取，仅本次点击触发。取消后不会继续同步模型。'
-    : active || state?.stopping ? '暂停生成后可以同步账号，不会自动扫描。'
-    : state?.account_sync_required ? '' : '账号已同步；换号后请手动同步，不会自动扫描。';
+  $('gallery-sync-account').textContent = accountSyncing ? '取消同步' : '同步账号';
   $('gallery-sync-account').classList.toggle('primary', Boolean(needsAccount && !active));
-  $('gallery-stop').classList.toggle('primary', Boolean(active));
+  $('gallery-stop').classList.toggle('primary', showStop);
   $('gallery-start').classList.toggle('primary', !active && !needsAccount);
   const running = state?.timeline.find(run => run.id === state.running);
   const pause = state?.settings.pause_reason;
-  const reason = needsAccount && !pause?.includes('失败') ? '已暂停，请先同步账号与模型。' : pause;
-  $('gallery-test-state').textContent = offline ? '服务未连接，状态待确认' : state?.stopping ? '正在暂停…' : state?.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}` : state?.settings.enabled ? '循环已开启，等待下一轮' : reason || '生成已暂停';
+  const reason = pause?.includes('失败') ? pause : needsGroup ? '请先设置循环组' : needsAccount ? '请先同步账号' : '已就绪';
+  const status = $('gallery-account-status');
+  const feedback = $('gallery-test-state');
+  feedback.textContent = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'
+    : state.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}`
+    : state.settings.enabled ? '等待下一轮' : status.textContent && !pause?.includes('失败') ? '' : reason;
+  feedback.classList.toggle('error', Boolean(!active && pause?.includes('失败')));
   const select = $('gallery-current-group'), groups = state?.groups || [];
   const signature = JSON.stringify(groups);
   if (select.dataset.signature !== signature) {
@@ -297,52 +301,11 @@ function renderTestingControls() {
   }
   select.value = String(state?.settings.active_group_id ?? '');
   select.disabled = !adminAuthenticated || offline || !state?.settings.group_schedule_version || Boolean(active) || state?.stopping || testingBusy || groupSelecting;
-  $('gallery-group-hint').textContent = !state?.settings.group_schedule_version ? '本次更新需重启程序后使用循环组选择。'
-    : active || state?.stopping ? '暂停并等待任务收尾后，可以在这里切换组。'
-    : state?.settings.active_group_name ? `每张结束后等 ${PelicanLive.interval(state.settings.interval_seconds)}；切换后仍暂停。`
-    : '请在后台保存循环组，组内可以只有一个模型。';
+  $('gallery-group-hint').textContent = !state?.settings.group_schedule_version ? '请重启程序'
+    : state?.settings.active_group_name ? `间隔 ${PelicanLive.interval(state.settings.interval_seconds).split('（')[0]}`
+    : '请先设置循环组';
+  select.title = active || state?.stopping ? '暂停后可切组' : state?.settings.active_group_name || '';
 }
-
-async function syncGalleryAccount() {
-  if (accountSyncing) { accountSyncController?.abort(); return; }
-  if (!adminAuthenticated || $('gallery-sync-account').disabled) return;
-  accountSyncing = true;
-  const controller = new AbortController();
-  accountSyncController = controller;
-  const status = $('gallery-account-status');
-  let summary = '';
-  status.textContent = '正在手动同步账号…';
-  status.classList.remove('error');
-  renderTestingControls();
-  try {
-    const account = await api('/api/admin/codex/sync', {}, {signal:controller.signal, timeoutMs:30000});
-    controller.signal.throwIfAborted();
-    if (!adminAuthenticated) return;
-    if (!account.logged_in) throw new Error(account.message || '账号读取失败，请在 Codex 登录后重试');
-    summary = `已同步 · ${account.account_label || account.account_fingerprint}`;
-    status.textContent = summary + ' · 正在同步模型…';
-    const catalog = await api('/api/admin/codex/models', {account:account.account_fingerprint}, {signal:controller.signal, timeoutMs:35000});
-    controller.signal.throwIfAborted();
-    if (!adminAuthenticated) return;
-    if (catalog.account_fingerprint !== account.account_fingerprint) throw new Error('账号已变化，请重新同步');
-    status.textContent = summary + ` · ${catalog.models?.length || 0} 个模型；请手动开始。`;
-  } catch (error) {
-    if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
-    if (adminAuthenticated) {
-      status.textContent = (error.code === 'account_changed' ? '' : summary ? summary + ' · ' : '')
-        + (controller.signal.aborted ? '同步已取消，可手动重试。' : error.message);
-      status.classList.add('error');
-    }
-  } finally {
-    PelicanLive.accountChanged();
-    accountSyncing = false; accountSyncController = null;
-    renderTestingControls();
-  }
-}
-$('gallery-sync-account').addEventListener('click', syncGalleryAccount);
-addEventListener('pelican-account-changed', () => {
-  if (!accountSyncing) $('gallery-account-status').textContent = '';
-});
 
 $('cleanup-empty-runs').addEventListener('click', async () => {
   if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
@@ -353,6 +316,7 @@ $('cleanup-empty-runs').addEventListener('click', async () => {
   $('cleanup-empty-runs').textContent = '正在清理…';
   try {
     const result = await api('/api/admin/runs/cleanup', {});
+    PelicanRecords.changed();
     const removed = new Set(result.ids);
     result.ids.forEach(id => selectedRuns.delete(id));
     pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
@@ -367,7 +331,7 @@ $('cleanup-empty-runs').addEventListener('click', async () => {
     operationMessage(error.message, true);
   } finally {
     deleteBusy = false;
-    $('cleanup-empty-runs').textContent = '一键清理无画面';
+    $('cleanup-empty-runs').textContent = '清理无画面记录';
     updateSelectionControls();
   }
 });
@@ -379,7 +343,7 @@ $('gallery-current-group').addEventListener('change', async () => {
   try {
     const selected = await api(`/api/admin/groups/${id}/select`, {});
     acceptServerState(await PelicanLive.readState(AbortSignal.timeout(10000)));
-    operationMessage(`已切换到「${selected.active_group_name}」，仍保持暂停，点击开始后运行。`);
+    operationMessage(`已切换到「${selected.active_group_name}」`);
   } catch (error) { operationMessage(error.message, true); }
   finally { groupSelecting = false; renderTestingControls(); }
 });
@@ -394,7 +358,7 @@ async function controlTesting(operation) {
     const result = await api(operation === 'once' ? '/api/admin/run' : `/api/admin/testing/${operation}`, {});
     if (sequence !== testingSequence) return;
     await refresh();
-    operationMessage(operation === 'once' ? `已提交单次生成 #${result.id}，完成后停止。` : operation === 'start' ? '已按当前循环组开始生成。' : '已暂停生成，当前任务已取消，后续任务已暂停。');
+    operationMessage(operation === 'once' ? `已提交 #${result.id}` : '');
   } catch (error) {
     if (sequence !== testingSequence) return;
     if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
@@ -409,15 +373,20 @@ function galleryQuery(page = galleryPage) {
 function renderState() {
   const s = state.stats, config = state.settings;
   $('task-prompt').textContent = state.task_prompt || '';
+  const statsKey = JSON.stringify(s);
+  if ($('admin-stats').dataset.signature !== statsKey) {
+    $('admin-stats').dataset.signature = statsKey;
+    const stats = [['成功',s.success],['失败',s.errors],['取消',s.cancelled],['生成中 / 排队',s.running]];
+    $('admin-stats').innerHTML = stats.map(([label,n]) => `<div><span>${label}</span><strong>${Number(n || 0)}</strong></div>`).join('');
+  }
   $('rate').innerHTML = `${s.rate ?? '—'}<small>%</small>`;
   $('rate-meter').style.width = `${s.completed ? s.success / s.completed * 100 : 0}%`;
-  $('rate-note').textContent = s.completed ? `${s.success} / ${s.completed} 次已完成请求成功 · 含已删除作品` : '等待第一份请求结果';
+  $('rate-note').textContent = s.completed ? '仅统计成功和失败，含已删除作品。' : '暂无已完成的请求。';
   $('total').innerHTML = `${s.total}<small>次</small>`;
   $('errors').innerHTML = `${s.errors}<small>次</small>`;
   $('model-title').textContent = config.active_group_name || '请选择循环组';
   const members = state.groups?.find(group => group.id === config.active_group_id)?.members || [];
-  $('site-name').textContent = members.map(pair => `${pair.model} · ${pair.effort} ×${pair.repeat_count ?? 1}`).join(' / ') || '在后台创建并选择循环组';
-  $('effort-label').textContent = '按组内设置';
+  $('site-name').textContent = members.map(pair => `${pair.model} · ${pair.effort} ×${pair.repeat_count ?? 1}`).join(' / ') || '尚未配置模型';
   const latest = state.timeline.find(r => r.group_id === config.active_group_id && config.active_group_id != null);
   latestDisplayedRun = latest || null;
   const currentRunning = latest?.status === 'running';
@@ -426,19 +395,17 @@ function renderState() {
   $('last-run').textContent = latest ? date(latest.started) : '尚无记录';
   $('last-duration').textContent = latest ? formatDuration(latest) : '尚无记录';
   $('next-run').textContent = config.enabled ? (config.next_run == null ? '生成结束后计时' : date(config.next_run)) : '已暂停';
-  $('schedule-note').textContent = config.enabled ? `每张生成结束后等待 ${PelicanLive.interval(config.interval_seconds)}` : '站点自动生成已暂停';
   const queued = state.queued_nodes || [];
   const queueStatus = $('queue-status');
-  queueStatus.hidden = !queued.length;
-  queueStatus.textContent = queued.length ? `本轮待生成 ${state.queued_runs ?? queued.length} 次：${queued.join('、')} · 每次结束后按本组间隔继续` : '';
-  $('frequency').textContent = `结束后等 ${PelicanLive.interval(config.interval_seconds)} / 按组内顺序`;
-  $('footer-frequency').textContent = `每秒同步状态 · 每张结束后间隔 ${PelicanLive.interval(config.interval_seconds)}`;
+  queueStatus.hidden = !(state.queued_runs ?? queued.length);
+  queueStatus.textContent = !queueStatus.hidden ? `排队 ${state.queued_runs ?? queued.length} 项` : '';
+  $('frequency').textContent = `间隔 ${PelicanLive.interval(config.interval_seconds)}`;
   $('plan-state').textContent = state.stopping ? '暂停中' : state.running || state.preparing ? '生成中' : config.enabled ? '循环中' : '已暂停';
   $('site-name').title = $('site-name').textContent;
   $('guest-open').hidden = $('guest-panel').hidden = !config.guest_enabled;
   if (!config.guest_enabled && $('guest-dialog').open) $('guest-dialog').close();
   $('run').disabled = guestBusy || !config.guest_enabled;
-  if (!guestBusy) $('run').innerHTML = config.guest_enabled ? '<span aria-hidden="true">▷</span> 生成一个鹈鹕动画' : '访客生成暂未开放';
+  if (!guestBusy) $('run').innerHTML = config.guest_enabled ? '<span aria-hidden="true">▷</span> 生成一次' : '访客生成暂未开放';
   renderTimeline();
   renderTestingControls();
   updateClock();
@@ -447,12 +414,13 @@ function renderState() {
 function updateClock() {
   if (!PelicanLive.fresh()) { $('countdown').textContent = '待同步'; return; }
   if (latestDisplayedRun && $('last-duration')) $('last-duration').textContent = formatDuration(latestDisplayedRun);
-  if (!state?.settings.enabled) { $('countdown').textContent = '已暂停'; return; }
+  if (!state?.settings.enabled) { $('countdown').textContent = '—'; return; }
   if (state.running || state.preparing || state.stopping || state.settings.next_run == null) {
     $('countdown').textContent = state.stopping ? '停止中' : '生成中';
     return;
   }
   const left = Math.max(0, Math.ceil(state.settings.next_run - state.server_time));
+  $('next-run').textContent = date(state.settings.next_run) + ' · 剩余 ' + left + ' 秒';
   $('countdown').textContent = left ? `${String(Math.floor(left / 60)).padStart(2,'0')} : ${String(left % 60).padStart(2,'0')}` : state.running ? '生成中' : '即将开始';
 }
 
@@ -493,17 +461,18 @@ function refresh(page = galleryPage) {
 async function refreshGalleryQueue() {
   let retriedPublic = false;
   while (queuedGalleryPage !== null) {
-    const page = queuedGalleryPage, signature = liveRecordSignature;
+    const page = queuedGalleryPage, signature = liveRecordSignature, version = sessionVersion;
     queuedGalleryPage = null;
     try {
-      // State has its own live channel; guest history and login checks must not
-      // hold up finished artwork. This response also tells us its access scope.
+      // Public results can arrive before the first authenticated state snapshot.
       const fresh = await api(`/api/runs?${galleryQuery(page)}`);
+      if (version !== sessionVersion) { queuedGalleryPage ??= galleryPage; continue; }
       if (!Array.isArray(fresh.items)) throw new Error('画廊数据格式无效');
       galleryPage = fresh.page; galleryPages = fresh.pages; galleryTotal = fresh.total;
       records = fresh.items;
-      adminAuthenticated = Array.isArray(fresh.accounts);
-      renderAuthState(); renderAccountFilter(fresh.accounts); renderGallery();
+      if (adminAuthenticated && Array.isArray(fresh.accounts)) renderAccountFilter(fresh.accounts);
+      if (!adminAuthenticated) records.forEach(run => { delete run.account_label; delete run.account_fingerprint; });
+      renderGallery();
       // Only acknowledge a version after its records have actually rendered.
       displayedRecordSignature = signature;
       $('gallery-refresh-status').hidden = true;
@@ -560,7 +529,7 @@ $('guest-form').addEventListener('submit', async event => {
     values.base_url = ''; values.api_key = '';
     guestBusy = false;
     $('run').disabled = state?.settings.guest_enabled === false;
-    $('run').textContent = state?.settings.guest_enabled === false ? '访客生成暂未开放' : '生成一个鹈鹕动画';
+    $('run').textContent = state?.settings.guest_enabled === false ? '访客生成暂未开放' : '生成一次';
   }
 });
 
@@ -605,13 +574,6 @@ function addGuestResult(result) {
   $('guest-results').append(card);
 }
 
-const compactControls = matchMedia('(max-width:1199px)');
-function layoutControls() {
-  $('controls-body').hidden = compactControls.matches;
-  $('controls-toggle').setAttribute('aria-expanded', String(!compactControls.matches));
-}
-compactControls.addEventListener('change', layoutControls);
-layoutControls();
 $('refresh').addEventListener('click', () => { void refresh(); void refreshGuestResults(); });
 ['filter','protocol-filter','source-filter','effort-filter','svg-filter','group-filter','account-filter','favorite-filter'].forEach(id => {
   $(id).addEventListener('change', () => { selectedRuns.clear(); updateSelectionControls(); refresh(1); });
@@ -629,7 +591,6 @@ setInterval(() => {
   if (state?.settings.guest_enabled) void refreshGuestResults();
 }, 15000);
 refresh();
-resumeDeleteAfterLogin();
 const linkedRun = new URLSearchParams(location.search).get('run');
 if (/^[1-9]\d{0,17}$/.test(linkedRun || '')) showDetail(Number(linkedRun));
 
@@ -651,8 +612,10 @@ $('select-all-runs').addEventListener('click', async () => {
   selectionBusy = true; updateSelectionControls();
   const query = galleryQuery(1), original = query.toString();
   query.set('selection', '1');
+  const version = sessionVersion;
   try {
     const result = await api(`/api/runs?${query}`);
+    if (version !== sessionVersion || !adminAuthenticated) return;
     if (galleryQuery(1).toString() !== original) throw new Error('筛选条件已更改，请重新全选');
     selectedRuns.clear();
     cleanRunIds(result.ids).forEach(id => selectedRuns.add(id));
@@ -663,16 +626,17 @@ $('select-all-runs').addEventListener('click', async () => {
 $('gallery-start').addEventListener('click', () => controlTesting('start'));
 $('gallery-stop').addEventListener('click', () => controlTesting('stop'));
 $('gallery-once').addEventListener('click', () => controlTesting('once'));
-$('delete-login-link').addEventListener('click', () => {
-  try { sessionStorage.setItem(pendingDeleteKey, JSON.stringify({ids:pendingDeleteIds, account:pendingDeleteAccount, at:Date.now()})); }
-  catch { operationMessage('浏览器未允许保留选择，请登录后重新选择。', true); }
-});
+$('delete-login-link').onclick = () => {
+  $('delete-auth-dialog').close();
+  void requestLogin('delete');
+};
 $('gallery-logout').addEventListener('click', async () => {
   try {
+    if ((state?.settings.enabled || state?.running || state?.preparing) && !confirm('退出会暂停生成，确认退出？')) return;
     await api('/api/auth/logout', {});
     adminAuthenticated = false;
     renderAuthState();
-    operationMessage('已退出管理登录。');
+    operationMessage('已退出');
     await refresh(1);
   } catch (error) { operationMessage(error.message, true); }
 });
@@ -684,11 +648,14 @@ function acceptServerState(value) {
   const guestOpened = value.settings.guest_enabled && !state?.settings.guest_enabled;
   state = value;
   if (guestOpened) void refreshGuestResults();
-  if (adminAuthenticated !== value.authenticated) {
+  if (adminAuthenticated !== Boolean(value.authenticated)) {
     adminAuthenticated = Boolean(value.authenticated);
     renderAuthState();
   }
   renderState();
+  updateSettings(value);
+  PelicanRecords.update(value);
+  if (entry && !signingIn && !$('auth-dialog').open && !$('login-button').disabled) openEntry();
   const detail = $('detail-body'), openRun = Number(detail.dataset.runId);
   if ($('detail-dialog').open && detail.querySelector('.detail-meta .running, .detail-meta .queued') &&
       value.timeline.some(r => r.id === openRun && !['running','queued'].includes(r.status))) void showDetail(openRun);
@@ -710,7 +677,7 @@ PelicanLive.start(value => {
   $('connection').textContent = PelicanLive.errorMessage(error);
   $('connection').className = 'connection offline';
   $('plan-state').textContent = '待同步';
-  renderTestingControls(); updateClock();
+  renderTestingControls(); updateClock(); PelicanRecords.offline();
   $('next-run').textContent = '待同步';
   if (latestDisplayedRun?.status === 'running') {
     $('last-duration').textContent = '耗时待同步';

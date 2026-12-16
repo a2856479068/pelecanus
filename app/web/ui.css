@@ -80,19 +80,17 @@ main,.topbar {max-width:1440px;margin:auto;padding-inline:var(--gutter)}
 main {padding-block:24px 36px}
 main>*+* {margin-top:20px}
 body>header {background:white;border-bottom:1px solid var(--line)}
-.topbar {display:flex;align-items:center;gap:32px;min-height:68px}
+.topbar {display:flex;align-items:center;gap:24px;min-height:68px}
 .brand {display:flex;align-items:center;gap:10px;flex:none;color:var(--primary);font-size:17px;font-weight:700}
 .brand:hover {text-decoration:none}
 .brand img {border-radius:9px}
-.nav-links {display:flex;align-items:center;gap:24px;flex:1}
-.nav-links>a {color:var(--muted);font-weight:550;white-space:nowrap;line-height:64px;border-bottom:3px solid transparent}
-.nav-links>a:hover,.nav-links>a[aria-current] {color:var(--green);border-color:var(--green);text-decoration:none}
-.nav-links>button {margin-left:auto}
-.nav-toggle {display:none}
-@media(min-width:801px) {.nav-status {order:2}}
-.nav-status {font-size:12px;color:var(--muted);margin-left:auto}
-.connection.online::before,#records-sync:not(.offline)::before,.dot {content:"";display:inline-block;vertical-align:1px;width:7px;height:7px;background:#36815c;margin-right:6px;border-radius:50%}
-.nav-status.offline {color:var(--red)}
+.connection {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.connection::before {content:"";width:7px;height:7px;border-radius:50%;background:#a1ada6;flex:none}
+.connection.online::before {background:#31865b;box-shadow:0 0 0 4px #e7f4ec}
+.connection.offline {color:var(--red)}
+.connection.offline::before {background:var(--red)}
+.topbar .tools {margin-left:auto}
+.topbar .button {min-height:36px;padding:6px 14px}
 .panel {background:white;border:1px solid var(--line);border-radius:12px}
 .form-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 footer {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:28px;padding-top:16px;border-top:1px solid var(--line)}
@@ -128,19 +126,16 @@ dialog p {margin:8px 0;color:var(--muted)}
 dialog form label {display:block;margin:14px 0 5px}
 dialog form>.button,dialog .action-buttons,.delete-auth-actions {margin-block:18px 10px}
 .delete-auth-actions {display:flex;gap:10px;justify-content:flex-end}
-#auth-dialog a {display:block;text-align:center;margin-top:10px}
+#auth-dialog .dialog-head {background:white}
+#auth-description:empty {display:none}
 #auth-error:empty {display:none}
 @media(max-width:800px) {
   .topbar {gap:10px;min-height:58px;position:relative}
   .brand {font-size:15px;gap:7px}
-  .nav-toggle {display:inline-flex;order:2;margin-left:auto;border:0;font-size:15px;gap:6px;padding:6px}
-  .nav-status {max-width:42%;line-height:1.4;overflow-wrap:anywhere}
-  .nav-status {margin-right:0}
-  .nav-links {position:absolute;top:100%;right:var(--gutter);z-index:10;display:none;min-width:184px;background:white;padding:8px;box-shadow:0 10px 26px #102b2224;border-radius:10px;border:1px solid var(--line)}
-  .nav-toggle[aria-expanded=true]+.nav-links {display:grid;gap:4px}
-  .nav-links>a {line-height:44px;padding-inline:12px;border:0;border-radius:6px}
-  .nav-links>a[aria-current] {background:var(--mint)}
-  .nav-links>button {margin:0}
+  .topbar .tools {gap:6px}
+  .topbar .button {font-size:13px;min-height:44px;padding-inline:10px}
+  .topbar {flex-wrap:wrap;gap:6px 12px;padding-block:8px}
+  .connection {font-size:12px}
   main {padding-top:16px}
   main>*+* {margin-top:16px}
   h1 {font-size:24px;line-height:32px}
@@ -161,6 +156,10 @@ dialog form>.button,dialog .action-buttons,.delete-auth-actions {margin-block:18
   .button,.icon-button,.dropdown [data-menu] .button,.filter-chips button,summary:not(.button),.selection label {min-height:44px}
   input:not([type=checkbox]),textarea,select,.filter-options select {font-size:16px;min-height:44px}
   .icon-button {min-width:44px}
+}
+@media(max-width:460px) {
+  .connection.online {font-size:0;gap:0}
+  .connection.offline {order:3;flex-basis:100%}
 }
 @media(max-width:359px) {
   .filter-options:modal {grid-template-columns:minmax(0,1fr);gap:8px}

@@ -22,7 +22,7 @@
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(response.status === 401 ? '请先登录管理后台，再导出 GIF。' : data.error || `导出失败（HTTP ${response.status}）`);
+        throw new Error(response.status === 401 ? '请登录后导出 GIF。' : data.error || `导出失败（HTTP ${response.status}）`);
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);

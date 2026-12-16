@@ -29,8 +29,8 @@ function renderTimeline() {
   const count = 86400 / interval + Number(state.timeline.some(r => r.started < end - 86400));
   const first = end - count * interval, buckets = Array.from({length:count}, () => []);
   for (const run of state.timeline) buckets[Math.floor((run.started-first) / interval)]?.push(run);
-  $('timeline-summary').textContent = `按请求开始时间汇总 · ${count} 个时段`;
-  $('timeline-interval').textContent = `每个色块 = ${minutes} 分钟`;
+  $('timeline-summary').textContent = `共 ${count} 个时段`;
+  $('timeline-interval').textContent = `每格 ${minutes} 分钟`;
   $('timeline').style.gridTemplateColumns = `repeat(${count}, minmax(0, 1fr))`;
   const prev = $('timeline').querySelector('button[tabindex="0"]');
   const hadFocus = prev && document.activeElement === prev;
@@ -72,7 +72,7 @@ function renderGallery() {
   const filtered = ['filter', 'protocol-filter', 'source-filter', 'effort-filter', 'svg-filter', 'account-filter', 'favorite-filter']
     .some(id => $(id).value !== 'all');
   $('gallery-count').textContent = galleryTotal;
-  document.querySelector('.gallery-pagination').hidden = !galleryTotal;
+  $('gallery-content').querySelector('.gallery-pagination').hidden = galleryPages <= 1;
   $('empty-state').hidden = galleryTotal > 0 || filtered || !$('gallery-refresh-status').hidden;
   $('filter-empty').hidden = galleryTotal > 0 || !filtered;
   $('gallery-page').textContent = `第 ${galleryPage} / ${galleryPages} 页 · 共 ${galleryTotal} 条`;
@@ -91,19 +91,19 @@ function renderGallery() {
       ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
       : r.has_svg
       ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
-      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '模型正在创作' : r.status === 'queued' ? '等待生成' : '暂无可预览的动画'}</span>`;
+      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '生成中' : r.status === 'queued' ? '等待生成' : '无预览'}</span>`;
     const downloads = svgDownload(r);
     const more = adminAuthenticated ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 更多操作">•••</summary>
-      <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div></details>` : '';
+      <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏' : '删除作品'}</button></div></details>` : '';
     return heading + `<article class="run-card" data-started="${Number(r.started)}">
       <label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> #${r.id}</label>
-      <button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看结果 ↗</span></button>
+      <button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看作品</span></button>
       <div class="card-body">
         <div class="card-top"><span>#${r.id}</span><time>${date(r.started)}</time>${badge(r.status)}</div>
         <h3 title="${escapeHTML(r.model)}">${escapeHTML(r.model)}</h3>
         <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
         ${r.status === 'error' && r.error ? `<p class="card-error">${escapeHTML(r.error)}</p>` : ''}
-        <p class="card-group">${escapeHTML(r.group_name || r.node_name || '历史记录')}${adminAuthenticated ? ' · '+escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点')) : ''}</p>
+        ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}</p>` : ''}
         <div class="card-actions">${favoriteButton(r)}
           ${downloads ? `<details class="dropdown"><summary class="button">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
           ${more}

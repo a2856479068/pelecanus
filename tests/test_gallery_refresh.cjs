@@ -103,7 +103,7 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     await narrow.page.locator('#extra-filters [data-close]').click();
     await narrow.page.getByRole('button',{name:'清除全部'}).click();
     assert.equal(await narrow.page.locator('#favorite-filter').inputValue(),'all');
-    await narrow.page.locator('#controls-toggle').click();
+    assert.ok(await narrow.page.locator('#settings-toggle').isVisible());
     assert.ok(await narrow.page.locator('#gallery-current-group').isVisible());
     await check(narrow,'touch layout fits the full timeline and supports keyboard and picker navigation');
 

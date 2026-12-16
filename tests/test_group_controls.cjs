@@ -82,11 +82,13 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     }
     const loading = admin.waitForRequest(req=>req.url().endsWith('/api/admin/groups'));
     await admin.goto('http://pelican.test/admin');
+    await admin.waitForURL('http://pelican.test/');
     await loading;
+    assert.equal(await admin.locator('#settings-toggle').getAttribute('aria-expanded'),'true');
     assert.equal(await admin.locator('#new-loop-group').isVisible(),false,'late group data cannot overwrite a new draft');
     finishInitialRead();
     await gallery.goto('http://pelican.test/');
-    await admin.waitForFunction(()=>!document.querySelector('#current-group').disabled);
+    await admin.waitForFunction(()=>!document.querySelector('#gallery-current-group').disabled);
     await gallery.waitForFunction(()=>!document.querySelector('#gallery-current-group').disabled);
     await admin.waitForFunction(()=>document.querySelector('#loop-group-name').value==='快速测试');
     assert.equal(await admin.locator('.loop-group-card.is-editing').getAttribute('data-group-id'),'1');
@@ -115,32 +117,34 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await gallery.locator('#site-name').filter({hasText:'ultra ×3'}).waitFor();
     assert.ok(!mutations.includes('/api/admin/settings'));
 
+    await admin.locator('#prompt-options').click();
     await admin.locator('#task-prompt-editor').fill('尚未保存的提示词');
     await gallery.locator('#gallery-current-group').selectOption('2');
-    await admin.waitForFunction(()=>document.querySelector('#current-group').value==='2');
+    await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').value==='2');
     assert.equal(await admin.locator('#task-prompt-editor').inputValue(),'尚未保存的提示词');
     assert.equal(config.enabled,false);
     assert.equal(config.interval_seconds,45);
-    await gallery.locator('#model-title').filter({hasText:'模型对比'}).waitFor();
+    await gallery.waitForFunction(()=>document.querySelector('#gallery-current-group').selectedOptions[0]?.textContent==='模型对比');
     assert.match(await gallery.locator('#frequency').innerText(),/45 秒/);
+    await admin.locator('#group-options').click();
     assert.match(await admin.locator('.loop-group-card').filter({hasText:'模型对比'}).innerText(),/当前组/);
-    await admin.locator('#current-group').selectOption('1');
+    await admin.locator('#gallery-current-group').selectOption('1');
     await gallery.waitForFunction(()=>document.querySelector('#gallery-current-group').value==='1');
     assert.equal(await admin.locator('#task-prompt-editor').inputValue(),'尚未保存的提示词');
     assert.equal(config.enabled,false);
 
     // Selection remains blocked until cancellation has actually unwound on the server.
     await gallery.locator('#gallery-start').click();
-    await admin.waitForFunction(()=>document.querySelector('#current-group').disabled);
+    await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').disabled);
     assert.equal(await gallery.locator('#gallery-current-group').isDisabled(),true);
     await gallery.locator('#gallery-stop').click();
     await gallery.locator('#gallery-test-state').filter({hasText:'正在暂停'}).waitFor();
     assert.equal(await gallery.locator('#gallery-current-group').isDisabled(),true);
-    assert.equal(await admin.locator('#current-group').isDisabled(),true);
+    assert.equal(await admin.locator('#gallery-current-group').isDisabled(),true);
     stopping=false;
     await gallery.waitForFunction(()=>!document.querySelector('#gallery-current-group').disabled);
     await gallery.locator('#gallery-current-group').selectOption('2');
-    await admin.waitForFunction(()=>document.querySelector('#current-group').value==='2');
+    await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').value==='2');
     assert.equal(config.enabled,false,'Switching after pause must not restart');
 
     // A new one-model group uses the same editor and selection path.
@@ -163,7 +167,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     assert.equal(groups[2].members[0].repeat_count,1);
     await gallery.locator('#gallery-current-group option[value="3"]').waitFor({state:'attached'});
     await gallery.locator('#gallery-current-group').selectOption('3');
-    await admin.waitForFunction(()=>document.querySelector('#current-group').value==='3');
+    await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').value==='3');
     assert.equal(config.enabled,false);
     assert.equal(accountReads,0,'Selection and group edits never query account');
     assert.equal(mutations.filter(p=>p==='/api/admin/testing/start').length,1);
@@ -172,19 +176,19 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     // An automatic server stop reaches both open pages without a click/refresh.
     config.enabled=true;
     await gallery.waitForFunction(()=>document.querySelector('#gallery-start').disabled);
-    await admin.waitForFunction(()=>document.querySelector('#admin-start').disabled);
+    await admin.waitForFunction(()=>document.querySelector('#gallery-start').disabled);
     config.enabled=false;
     config.next_run=null;
     config.pause_reason='连续请求失败 2 次，循环已自动暂停；检查失败原因后可手动开始';
     await gallery.locator('#gallery-test-state').filter({hasText:'连续请求失败 2 次'}).waitFor();
-    await admin.locator('#admin-status').filter({hasText:'连续请求失败 2 次'}).waitFor();
+    await admin.locator('#gallery-test-state').filter({hasText:'连续请求失败 2 次'}).waitFor();
     assert.equal(await gallery.locator('#gallery-start').isEnabled(),true);
-    assert.equal(await admin.locator('#admin-start').isEnabled(),true);
+    assert.equal(await admin.locator('#gallery-start').isEnabled(),true);
     assert.equal(await gallery.locator('#gallery-stop').isDisabled(),true);
-    assert.equal(await admin.locator('#admin-enabled').isChecked(),false);
+    assert.equal(await admin.locator('#gallery-start').isHidden(),false);
     assert.equal(mutations.filter(p=>p==='/api/admin/testing/start').length,1,'Automatic pause must not trigger a restart');
     await gallery.locator('#gallery-start').click();
-    await admin.waitForFunction(()=>document.querySelector('#admin-enabled').checked);
+    await admin.waitForFunction(()=>document.querySelector('#gallery-start').hidden && !document.querySelector('#gallery-stop').hidden);
     assert.equal(config.pause_reason,'');
     config.enabled=false;
     config.pause_reason='连续请求失败 2 次，循环已自动暂停；检查失败原因后可手动开始';
@@ -192,13 +196,13 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
 
     fs.mkdirSync(output,{recursive:true});
     await gallery.bringToFront();
-    await gallery.locator('aside .settings-panel').first().screenshot({path:path.join(output,'public-controls.png')});
+    await gallery.locator('#gallery-testing-controls').first().screenshot({path:path.join(output,'public-controls.png')});
     await admin.bringToFront();
     await admin.locator('[data-edit-group="2"]').click();
-    assert.equal(await admin.locator('#current-group').inputValue(),'3','Editing another group does not select it to run');
+    assert.equal(await admin.locator('#gallery-current-group').inputValue(),'3','Editing another group does not select it to run');
     assert.equal(await admin.locator('.loop-group-card.is-editing').getAttribute('data-group-id'),'2');
     assert.deepEqual(await admin.locator('.group-pair-number').allTextContents(),['01','02']);
-    assert.equal(await admin.locator('#group-editor-mode').innerText(),'编辑配置');
+    assert.equal(await admin.locator('#group-editor-mode').innerText(),'编辑中');
     await admin.locator('.combo-panel').screenshot({path:path.join(output,'group-editor.png'),timeout:15000});
     await admin.screenshot({path:path.join(output,'admin-desktop.png'),fullPage:true});
     // Static layout handoff: no scripts, credentials, backend calls or generation.
@@ -221,12 +225,12 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
       copy.querySelectorAll('button').forEach(button=>button.type='button');
       copy.querySelectorAll('form').forEach(form=>form.setAttribute('onsubmit','return false'));
       copy.querySelectorAll('a').forEach(link=>link.removeAttribute('href'));
-      copy.querySelector('#codex-status').textContent='布局预览 · 示例数据，不读取账号或执行生成';
+      copy.querySelector('#gallery-account-status').textContent='布局预览 · 示例数据，不读取账号或执行生成';
       copy.querySelector('title').textContent='循环组设置 · 布局预览';
       return '<!doctype html>'+copy.outerHTML;
     });
     fs.writeFileSync(path.join(preview,'index.html'),html);
-    for(const name of ['style.css','ui.css','favicon.svg']) fs.copyFileSync(path.join(root,name),path.join(preview,name));
+    for(const name of ['style.css','ui.css','gallery.css','favicon.svg']) fs.copyFileSync(path.join(root,name),path.join(preview,name));
     await admin.setViewportSize({width:390,height:844});
     await admin.locator('#loop-group-form').screenshot({path:path.join(output,'mobile-editor.png'),timeout:15000});
     assert.equal(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No editor mobile overflow');
@@ -235,13 +239,12 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
       'Admin navigation fits a narrow phone without horizontal scrolling');
     await gallery.bringToFront();
     await gallery.setViewportSize({width:390,height:844});
-    await gallery.locator('#controls-toggle').click();
-    await gallery.locator('aside .settings-panel').first().screenshot({path:path.join(output,'mobile-controls.png')});
+    await gallery.locator('#gallery-testing-controls').first().screenshot({path:path.join(output,'mobile-controls.png')});
     assert.equal(await gallery.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No mobile overflow');
     delete config.group_schedule_version;
     await gallery.locator('#gallery-group-hint').filter({hasText:'重启程序'}).waitFor();
     assert.equal(await gallery.locator('#gallery-start').isDisabled(),true,'New controls require the updated server');
     assert.deepEqual(errors,[]);
-    console.log('PASS: group controls/counts, automatic failure pause on both pages, explicit resume, no automatic account reads or generation, desktop/mobile layouts.');
+    console.log('PASS: group controls/counts, automatic failure pause on both tabs, explicit resume, no automatic account reads or generation, desktop/mobile layouts.');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

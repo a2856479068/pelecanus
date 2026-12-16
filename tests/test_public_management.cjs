@@ -56,7 +56,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     const page = await context.newPage(), admin = await context.newPage();
     for (const tab of [page,admin]) { tab.setDefaultTimeout(8000); tab.on('pageerror', e=>errors.push(e.message)); }
     await admin.goto('http://pelican.test/admin');
-    await admin.waitForFunction(()=>document.querySelector('#codex-status').textContent.includes('尚未同步'));
+    await admin.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('尚未同步'));
     await page.goto('http://pelican.test/');
     await page.waitForFunction(()=>!document.querySelector('#gallery-sync-account').disabled);
     assert.equal(await page.locator('#gallery-start').isDisabled(),true);
@@ -68,7 +68,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     modelGate.release(); modelGate=null;
     const ready=()=>page.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('1 个模型') && !document.querySelector('#gallery-start').disabled);
     await ready();
-    await admin.waitForFunction(()=>document.querySelector('#codex-status').textContent.includes('账号 a'));
+    await admin.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('账号 a'));
     assert.equal(config.enabled,false);
     assert.deepEqual([accountReads,modelReads],[1,1],'admin uses stored metadata after public sync');
     await page.waitForTimeout(2300);
@@ -87,7 +87,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('模型读取失败'));
     modelError=false;
     await page.locator('#gallery-sync-account').click(); await ready();
-    await admin.waitForFunction(()=>document.querySelector('#codex-status').textContent.includes('账号 b'));
+    await admin.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('账号 b'));
     await page.locator('[aria-controls="extra-filters"]').click();
     await page.locator('#account-filter').selectOption('acct-aaaaaaaaaaaa');
     await page.waitForFunction(()=>!document.querySelector('#account-filter').disabled);

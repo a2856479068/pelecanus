@@ -1,130 +1,233 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f5f7f7"><meta name="description" content="用一只骑自行车的鹈鹕，持续观察你的模型输出。">
-  <title>鹈鹕观察站 · Pelican Watch</title>
-  <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/gallery.css"><script defer src="/ui.js"></script><script defer src="/privacy.js"></script><script defer src="/previews.js"></script><script defer src="/live.js"></script><script defer src="/gallery.js"></script><script defer src="/app.js"></script>
-<script defer src="/gif-export.js"></script></head>
-<body class="observatory">
-  <header><nav class="topbar" aria-label="主导航">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">鹈鹕观察站</a>
-    <span class="nav-status connection" id="connection">连接中</span>
-    <button class="button nav-toggle" type="button" aria-controls="navigation" aria-expanded="false" aria-label="公开画廊，打开导航">公开画廊 <span aria-hidden="true">☰</span></button>
-    <div id="navigation" class="nav-links"><a href="/" aria-current="page">公开画廊</a><a href="/admin">生成设置</a><a class="mobile-login" href="/admin?return=gallery">登录管理</a><a href="/admin/records" class="managed">生成记录</a><button class="button" id="gallery-logout" hidden>退出登录</button></div>
-  </nav></header>
-  <main>
-    <div class="page-head">
-      <h1>鹈鹕骑行画廊</h1>
-      <div class="tools">
-        <button class="button" id="refresh" aria-label="刷新记录"><span aria-hidden="true">↻</span><span>刷新</span></button>
-        <button class="button primary" id="guest-open" data-dialog="guest-dialog" hidden>访客生成</button>
-        <a class="button login-link" href="/admin?return=gallery">登录管理</a>
-      </div>
-    </div>
-    <p id="operation-message" class="operation-message" role="status"></p>
-    <section class="monitor-panel" aria-labelledby="model-title">
-      <div class="summary">
-        <div class="model-info">
-          <div class="monitor-label">当前循环组 <span id="plan-state">待同步</span></div>
-          <h2 id="model-title">正在读取</h2>
-          <p id="site-name" title=""></p>
-        </div>
-        <div class="stats" aria-label="最近24小时统计">
-          <article><span>成功率 · 24h</span><strong id="rate">—</strong><div class="meter"><i id="rate-meter"></i></div></article>
-          <article><span>请求总数</span><strong id="total">—</strong></article>
-          <article><span>失败</span><strong id="errors">—</strong></article>
-          <article><span>下次生成</span><strong id="countdown">待同步</strong></article>
-        </div>
-      </div>
-      <div class="timeline-head">
-        <h3>24 小时时间线</h3>
-        <span id="timeline-summary"></span>
-        <div class="legend"><span><i class="success"></i>成功</span><span><i class="error"></i>失败</span><span><i class="cancelled"></i>取消</span><span><i class="running"></i>生成中</span><span><i class="empty"></i>无记录</span></div>
-        <button class="monitor-toggle" aria-controls="monitor-more" aria-expanded="false" aria-label="监测详情"><span>监测</span>详情</button>
-      </div>
-      <div class="timeline" id="timeline" role="group" aria-label="最近24小时，使用左右方向键切换时段，回车查看"></div>
-      <div class="timeline-axis"><span>24 小时前</span><span id="timeline-interval"></span><span>现在</span></div>
-      <div id="queue-status" role="status" hidden></div>
-      <div id="monitor-more" hidden>
-      <div class="schedule-row">
-        <span>最近生成 <b id="last-run">待同步</b></span><span id="model-status" class="badge neutral">尚无记录</span>
-        <span id="last-duration">待同步</span><span id="frequency">待同步</span>
-      </div>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#f5f7f7">
+    <title>鹈鹕观察站</title>
+    <link rel="icon" href="/favicon.svg">
+    <link rel="stylesheet" href="/ui.css">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/gallery.css">
+    <script defer src="/privacy.js"></script>
+    <script defer src="/previews.js"></script>
+    <script defer src="/live.js"></script>
+    <script defer src="/ui.js"></script>
+    <script defer src="/groups.js"></script>
+    <script defer src="/admin.js"></script>
+    <script defer src="/records.js"></script>
+    <script defer src="/gallery.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/gif-export.js"></script>
+  </head>
+  <body class="observatory">
+    <a class="skip-link" href="#workspace">跳到作品</a>
+    <header>
+      <div class="topbar">
+        <h1 class="brand"><img src="/favicon.svg" alt="" width="32" height="32">鹈鹕观察站</h1>
+        <span class="connection" id="connection" role="status">连接中</span>
         <div class="tools">
-          <select id="slot-picker" aria-label="选择半小时时段"></select>
-          <button id="slot-prev" class="button">上一段</button><button id="slot-next" class="button">下一段</button>
-          <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary">查看时段</button>
+          <button class="button" id="guest-open" data-dialog="guest-dialog" hidden>访客生成</button>
+          <button class="button primary" id="login-button">登录</button>
+          <button class="button managed" id="gallery-logout" hidden>退出</button>
         </div>
-        <p><span class="timezone">电脑本地时间</span> · 下次生成 <span id="next-run">待同步</span> · <span id="schedule-note"></span> · 思考强度 <span id="effort-label"></span></p>
-        <p><span id="rate-note"></span>。只统计成功和失败，排队、生成中和手动取消不计入。</p>
       </div>
-    </section>
-    <div class="layout">
-      <aside class="managed"><section class="panel settings-panel">
-        <div class="row"><h2>生成控制</h2><a href="/admin">设置循环组</a>
-          <button id="controls-toggle" class="button" aria-controls="controls-body" aria-expanded="false">展开控制</button>
-        </div>
-        <div id="controls-body"><div id="gallery-testing-controls" class="testing-controls" hidden>
-            <div class="gallery-account"><button class="button secondary full" id="gallery-sync-account" type="button">同步账号与模型</button><p id="gallery-account-status" class="field-note" role="status" aria-live="polite"></p><p id="gallery-account-hint" class="field-note"></p></div>
-            <p id="gallery-test-state" role="status"></p><div class="current-group-field"><label for="gallery-current-group">当前循环组</label><select id="gallery-current-group" aria-describedby="gallery-group-hint"></select><p id="gallery-group-hint" class="field-note"></p></div><button class="button primary" id="gallery-start" type="button">开始循环</button><button class="button secondary" id="gallery-stop" type="button">暂停生成</button><button class="button secondary" id="gallery-once" type="button">生成一次</button><p class="field-note">关闭最后一个已登录页面将暂停并取消当前生成。</p></div><p class="field-note">连续失败 2 次自动暂停，手动取消不计入失败。</p></div>
-      </section></aside>
-      <section class="gallery-section" aria-labelledby="gallery-title">
-        <div class="gallery-filters" data-filters>
-          <div class="gallery-head row">
-            <h2 id="gallery-title">作品 <span id="gallery-count" class="count">—</span></h2>
-            <div class="tools">
-              <select id="filter" aria-label="筛选请求状态"><option value="all">全部状态</option><option value="success">请求成功</option><option value="error">请求失败</option><option value="running">生成中</option></select><select id="group-filter" aria-label="画廊分组方式"><option value="none">不分组</option><option value="loop_group">按循环组分组</option><option value="node">按节点分组</option><option value="model">按模型分组</option><option value="date">按日期分组</option></select>
-              <button class="button" aria-controls="extra-filters" aria-expanded="false">更多筛选</button>
-              <button id="batch-mode" class="button managed" data-clear="clear-run-selection" aria-pressed="false">批量管理</button>
+    </header>
+    <main>
+      <section class="monitor-panel" aria-label="生成概览">
+        <div class="summary">
+          <div class="model-info">
+            <div class="group-line">
+              <h2 id="model-title">正在读取</h2>
+              <select class="managed" id="gallery-current-group" aria-label="运行组" aria-describedby="gallery-group-hint" disabled></select>
+              <span id="plan-state">待同步</span>
             </div>
+            <span id="gallery-group-hint" class="managed"></span>
+            <p id="site-name" title=""></p>
           </div>
-          <dialog class="filter-options" aria-label="更多筛选" id="extra-filters">
-            <h2>更多筛选</h2>
-          <label hidden>生成账号<select id="account-filter" aria-label="筛选生成账号"><option value="all">全部账号</option></select></label>
-          <label>接入方式<select id="protocol-filter" aria-label="筛选协议"><option value="all">全部接入方式</option><option value="codex">本机 Codex</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
-          <label>来源<select id="source-filter" aria-label="筛选来源"><option value="all">全部来源</option><option value="scheduled">定时</option><option value="manual">手动</option><option value="retry">重试</option></select></label>
-          <label>思考强度<select id="effort-filter" aria-label="筛选思考强度"><option value="all">全部强度</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option><option value="ultra">超高</option></select></label>
-          <label>收藏状态<select id="favorite-filter" aria-label="筛选收藏"><option value="all">收藏不限</option><option value="yes">仅收藏</option><option value="no">未收藏</option></select></label>
-          <label>SVG 文件<select id="svg-filter" aria-label="筛选 SVG"><option value="all">SVG 不限</option><option value="yes">有 SVG</option><option value="no">无 SVG</option></select></label>
-            <button class="button primary" data-close>查看结果</button>
-          </dialog>
-          <div class="filter-chips"></div>
+          <div class="stats" aria-label="最近24小时统计">
+            <article><span>成功率 · 24h</span><strong id="rate">—</strong><div class="meter"><i id="rate-meter"></i></div></article>
+            <article><span>请求总数</span><strong id="total">—</strong></article>
+            <article><span>失败</span><strong id="errors">—</strong></article>
+            <article><span>下次生成</span><strong id="countdown">待同步</strong></article>
+          </div>
         </div>
-        <div class="gallery-selection selection" hidden aria-label="批量管理作品"><label class="gallery-select-all"><input type="checkbox" id="select-page-runs"> 全选本页</label><button class="button secondary" id="select-all-runs" type="button">全选筛选结果（跨页）</button><span id="selected-run-count" role="status" aria-live="polite">已选 0 项</span><button class="button secondary" id="clear-run-selection" disabled>清空选择</button><button class="button secondary delete-art-button" id="delete-selected-runs" disabled>删除所选</button><span id="gallery-auth-state" class="field-note">管理登录后可收藏和删除</span></div>
-
+        <div class="timeline-head">
+          <h3>过去 24 小时</h3>
+          <div class="legend"><span><i class="success"></i>成功</span><span><i class="error"></i>失败</span><span><i class="cancelled"></i>取消</span><span><i class="running"></i>生成中</span><span><i class="empty"></i>无记录</span></div>
+          <button class="monitor-toggle" aria-controls="monitor-more" aria-expanded="false" aria-label="时段详情"><span>时段</span>详情</button>
+        </div>
+        <div class="timeline" id="timeline" role="group" aria-label="最近24小时，使用左右方向键切换时段，回车查看"></div>
+        <div class="timeline-axis"><span>24 小时前</span><span id="timeline-interval"></span><span>现在</span></div>
+        <div id="queue-status" role="status" hidden></div>
+        <div id="monitor-more" hidden>
+          <div class="schedule-row">
+            <span>最近生成 <b id="last-run">待同步</b></span><span id="model-status" class="badge neutral">尚无记录</span>
+            <span id="last-duration">待同步</span><span id="frequency">待同步</span>
+          </div>
+          <div class="tools">
+            <select id="slot-picker" aria-label="选择半小时时段"></select>
+            <button id="slot-prev" class="button">上一段</button><button id="slot-next" class="button">下一段</button>
+            <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary">查看时段</button>
+          </div>
+          <p><span class="timezone">电脑本地时间</span> · 下次生成 <span id="next-run">待同步</span></p>
+          <p><span id="rate-note"></span> <span id="timeline-summary"></span></p>
+          <div id="admin-stats" class="admin-stats" aria-label="24 小时统计"></div>
+          <details class="saved-prompt"><summary>当前提示词</summary><pre id="task-prompt"></pre></details>
+        </div>
+      </section>
+      <section class="panel managed" id="gallery-testing-controls" aria-label="生成控制" hidden>
+        <div class="runbar">
+          <div class="run-feedback">
+            <span id="gallery-account-status" role="status"></span>
+            <span id="gallery-test-state" role="status"></span>
+          </div>
+          <div class="run-actions">
+            <button class="button" id="settings-toggle" aria-expanded="false" aria-controls="settings-panel">设置</button>
+            <button class="button" id="gallery-sync-account">同步账号</button>
+            <button class="button" id="gallery-once" disabled>生成一次</button>
+            <button class="button primary" id="gallery-start" disabled>开始循环</button>
+            <button class="button primary" id="gallery-stop" disabled hidden>暂停</button>
+          </div>
+        </div>
+        <section id="settings-panel" aria-label="生成设置" hidden>
+          <div class="settings-header row">
+            <div class="switcher" role="group" aria-label="设置类别">
+              <button id="group-options" aria-pressed="true">循环组</button>
+              <button id="prompt-options" aria-pressed="false">提示词与参数</button>
+            </div>
+            <button class="icon-button" id="close-settings" aria-label="收起设置">×</button>
+          </div>
+          <p id="settings-info" class="field-note" role="status"></p>
+          <div id="admin-content" hidden>
+            <section id="group-options-panel" class="combo-panel" aria-label="循环组">
+              <div class="group-workspace-body">
+                <aside class="group-library" aria-labelledby="group-library-title">
+                  <div class="group-library-heading"><h3 id="group-library-title">循环组 <span id="group-count">0</span></h3><button class="button secondary" type="button" id="new-loop-group">＋ 新建</button></div>
+                  <input id="group-search" type="search" placeholder="搜索组名或模型" aria-label="搜索组名或模型" autocomplete="off">
+                  <p id="group-no-match" class="field-note" hidden>未找到匹配的组。</p>
+                  <div id="loop-group-list" class="loop-group-list"></div>
+                </aside>
+                <form id="loop-group-form" class="loop-group-editor settings-panel admin-settings">
+                  <div class="group-editor-heading"><div><div class="eyebrow" id="group-editor-mode">新建</div><h3 id="group-editor-title">新建循环组</h3><p class="field-note" id="editing-note" hidden></p></div><label class="toggle-row group-enabled" for="loop-group-enabled"><span>启用此组</span><input type="checkbox" id="loop-group-enabled" role="switch" checked><span class="switch" aria-hidden="true"></span></label></div>
+                  <div class="group-basics"><div><label for="loop-group-name">组名称</label><input id="loop-group-name" maxlength="60" required placeholder="组名称"></div><div class="interval-field"><label for="loop-group-interval">生成间隔</label><div><input id="loop-group-interval" type="number" min="1" max="86400" step="1" value="1800" required aria-describedby="group-interval-help"><span>秒</span></div></div></div>
+                  <p id="group-interval-help" class="field-note">每张完成后计时。</p>
+                  <section class="group-models" aria-labelledby="group-models-title"><div class="group-models-heading"><div><h4 id="group-models-title">模型顺序</h4></div><button class="button secondary" type="button" id="add-group-pair">＋ 添加模型</button></div><div id="group-pair-list" aria-label="模型与思考强度组合"></div></section>
+                  <div class="group-savebar"><p id="group-selection-summary" class="field-note" role="status"></p><button class="button primary" type="submit" id="save-loop-group">保存循环组</button></div>
+                  <p id="group-result" class="form-message" role="status" aria-live="polite"></p>
+                </form>
+              </div>
+            </section>
+            <form id="admin-form" hidden autocomplete="off" class="system-form shared-settings-form">
+              <section class="shared-settings" aria-label="提示词与参数">
+                <label for="task-prompt-editor">生成提示词</label><textarea id="task-prompt-editor" name="task_prompt" rows="5" maxlength="4000" required></textarea><p class="field-note">所有组共用，保存后下次生效。</p>
+                <details class="admin-advanced"><summary>请求参数与访客权限</summary><div class="advanced-fields">
+                    <div class="form-row"><div><label for="timeout">请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required></div><div><label for="max-tokens">输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
+                    <p id="timeout-help" class="field-note">10–1800 秒</p>
+                    <label for="retry-count">失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">Token 上限仅适用于 API。</p>
+                    <label class="toggle-row" for="guest-enabled"><span><b>允许访客使用自己的接口生成</b></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
+                  </div></details>
+                <div class="row"><p id="save-message" role="status"></p><button id="admin-save" class="button primary">保存设置</button></div>
+              </section>
+            </form>
+          </div>
+        </section>
+      </section>
+      <p id="operation-message" class="operation-message" role="status"></p>
+      <section id="workspace" aria-label="作品与记录">
+        <div class="workspace-head">
+          <div class="switcher" role="group" aria-label="查看内容">
+            <button id="show-gallery" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg>作品 <span id="gallery-count">—</span></button>
+            <button id="show-history" class="managed" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2h2v2H1zm4 0h10v2H5zM1 7h2v2H1zm4 0h10v2H5zM1 12h2v2H1zm4 0h10v2H5z"/></svg>记录 <span id="history-total"></span></button>
+          </div>
+          <div class="gallery-head gallery-filters" id="gallery-quick">
+            <select id="filter" aria-label="筛选请求状态"><option value="all">全部状态</option><option value="success">请求成功</option><option value="error">请求失败</option><option value="running">生成中</option></select><select id="group-filter" aria-label="画廊分组方式"><option value="none">不分组</option><option value="loop_group">按循环组分组</option><option value="node">按节点分组</option><option value="model">按模型分组</option><option value="date">按日期分组</option></select>
+            <button class="button" aria-controls="extra-filters" aria-expanded="false">更多筛选</button>
+          </div>
+          <div class="tools" id="gallery-actions">
+            <button class="button managed" id="batch-mode" data-clear="clear-run-selection" aria-pressed="false">批量管理</button>
+            <button class="button refresh" id="refresh" title="刷新作品" aria-label="刷新作品">↻</button>
+          </div>
+          <div class="tools" id="history-actions" hidden>
+            <button class="button" id="history-batch" data-clear="history-clear" aria-pressed="false">批量管理</button>
+            <button class="button refresh" id="history-refresh" aria-label="刷新记录" title="刷新记录">↻</button>
+          </div>
+        </div>
+        <section id="gallery-content" class="gallery-section" aria-label="作品" data-view>
+          <div class="gallery-filters" data-filters="gallery-quick">
+            <dialog class="filter-options" aria-label="更多筛选" id="extra-filters">
+              <h2>更多筛选</h2>
+              <label hidden>生成账号<select id="account-filter" aria-label="筛选生成账号"><option value="all">全部账号</option></select></label>
+              <label>接入方式<select id="protocol-filter" aria-label="筛选协议"><option value="all">全部接入方式</option><option value="codex">本机 Codex</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
+              <label>来源<select id="source-filter" aria-label="筛选来源"><option value="all">全部来源</option><option value="scheduled">定时</option><option value="manual">手动</option><option value="retry">重试</option></select></label>
+              <label>思考强度<select id="effort-filter" aria-label="筛选思考强度"><option value="all">全部强度</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option><option value="ultra">超高</option></select></label>
+              <label>收藏状态<select id="favorite-filter" aria-label="筛选收藏"><option value="all">收藏不限</option><option value="yes">仅收藏</option><option value="no">未收藏</option></select></label>
+              <label>SVG 文件<select id="svg-filter" aria-label="筛选 SVG"><option value="all">SVG 不限</option><option value="yes">有 SVG</option><option value="no">无 SVG</option></select></label>
+              <button class="button primary" data-close>查看结果</button>
+            </dialog>
+            <div class="filter-chips"></div>
+          </div>
+          <div class="gallery-selection selection" hidden aria-label="批量管理作品"><label class="gallery-select-all"><input type="checkbox" id="select-page-runs"> 全选本页</label><button class="button secondary" id="select-all-runs" type="button">全选筛选结果</button><span id="selected-run-count" role="status" aria-live="polite">已选 0 项</span><button class="button secondary" id="clear-run-selection" disabled>清空选择</button><button class="button secondary delete-art-button" id="delete-selected-runs" disabled>删除所选</button><span id="gallery-auth-state" class="field-note">管理登录后可收藏和删除</span></div>
           <p id="gallery-refresh-status" class="field-note" role="status" aria-live="polite" hidden></p>
           <div id="empty-state" class="empty-state">
             <svg class="empty-art" viewBox="0 0 320 180" aria-hidden="true"><ellipse cx="161" cy="159" rx="100" ry="7" fill="#e7ece9"/><g fill="none" stroke="#819990" stroke-width="3"><circle cx="100" cy="122" r="30"/><circle cx="223" cy="122" r="30"/></g><g fill="none" stroke="#63a18b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M100 122l34-49 31 49H100l28-35h71l24 35-31-66h17"/><path d="M128 73h19"/><circle cx="164" cy="122" r="5"/></g><path d="M125 60c-6-28 28-43 46-26 10 10 5 28-3 43-12 6-36 4-43-17z" fill="#fff" stroke="#819990" stroke-width="2"/><path d="M141 54q-12 22 18 17" fill="#e1ece5" stroke="#819990" stroke-width="2"/><path d="M164 39c-7-15 1-29 13-25 12 4 9 17 8 24" fill="white" stroke="#819990" stroke-width="2"/><path d="M184 29l49 10-49 7z" fill="#edbd77" stroke="#c89e63" stroke-width="2"/><circle cx="179" cy="25" r="2" fill="#293f37"/><path d="M151 80l13 18-10 20m8-3 10 3" fill="none" stroke="#c89e63" stroke-width="3" stroke-linecap="round"/><path d="M252 59h16m-8 9h20M63 82h18m-26 8h17" stroke="#d0dcd6" stroke-width="2" stroke-linecap="round"/></svg>
-            <div class="eyebrow">THE FIRST RIDE AWAITS</div><h3>第一只鹈鹕，正等着出发</h3><p>生成结果会自动保存在这里。<br>进入管理后台选择模型并开始生成。</p><a class="button primary" href="/admin">前往生成设置</a>
+            <h3>暂无作品</h3><p>生成的作品会出现在这里。</p>
           </div>
-          <div id="gallery" class="gallery"></div><nav class="gallery-pagination" aria-label="画廊分页"><button id="previous-page" class="button secondary" disabled>上一页</button><span id="gallery-page" role="status">第 1 / 1 页</span><button id="next-page" class="button secondary" disabled>下一页</button></nav><p id="filter-empty" class="filter-empty" hidden>没有符合条件的作品。<button class="button" data-reset-filters>清除筛选</button></p>
+          <div id="gallery" class="gallery"></div><nav class="gallery-pagination" aria-label="画廊分页"><button id="previous-page" class="button secondary" disabled>上一页</button><span id="gallery-page" role="status">第 1 / 1 页</span><button id="next-page" class="button secondary" disabled>下一页</button></nav><p id="filter-empty" class="filter-empty" hidden>没有匹配的作品 <button class="button" data-reset-filters>清除筛选</button></p>
         </section>
-    </div>
-    <details class="panel maintenance managed"><summary>数据维护</summary><div class="gallery-cleanup"><button class="button secondary delete-art-button" id="cleanup-empty-runs" type="button" hidden>一键清理无画面</button><span class="field-note">清理所有账号的无画面记录（含收藏的空记录）；保留正在生成、排队及有画面的作品，不受筛选影响，不改变请求统计。</span></div>
-          </details>
-    <details class="panel method-wrap"><summary>生成规则与提示词</summary><section class="method"><div class="eyebrow">HOW IT WORKS</div><h3>每次只画一只鹈鹕</h3><p>任务使用已保存提示词，每次从独立新会话开始，生成一个用 SVG 绘制动画的 HTML。</p><ol><li><span>01</span> 每次请求都开启全新会话</li><li><span>02</span> 使用后台已保存的提示词</li><li><span>03</span> 每个任务只生成一个 HTML 动画</li><li><span>04</span> 状态只记录请求成功或失败</li></ol><details><summary>查看已保存提示词 <span aria-hidden="true">↗</span></summary><pre id="task-prompt">正在读取提示词…</pre></details><p class="disclaimer">请求成功不代表画面质量合格；请在画廊中人工判断生成内容。</p></section>
+        <section id="records-content" aria-label="生成记录" data-view hidden>
+          <div class="history-filters" data-filters>
+            <div class="history-quick">
+              <label class="history-search"><input aria-label="搜索记录" id="history-search" type="search" maxlength="160" placeholder="编号、模型、组名或账号" autocomplete="off"></label>
+              <label><select aria-label="请求状态" id="history-status"><option value="all">全部状态</option><option value="success">请求成功</option><option value="error">请求失败</option><option value="cancelled">手动取消</option><option value="running">生成中</option></select></label>
+              <label><select aria-label="时间范围" id="history-period"><option value="all">全部时间</option><option value="24h">最近 24 小时</option><option value="7d">最近 7 天</option></select></label>
+              <button class="button" aria-controls="history-extra" aria-expanded="false">更多筛选</button>
+            </div>
+            <dialog class="filter-options" aria-label="更多筛选" id="history-extra">
+              <h2>更多筛选</h2>
+              <label>生成账号<select id="history-account"><option value="all">全部账号</option><option value="unknown">账号未记录</option><option value="api">API 节点</option></select></label>
+              <label>生成模型<select id="history-model"><option value="all">全部模型</option></select></label>
+              <label>循环组<select id="history-group"><option value="all">全部循环组</option><option value="single">单个模型 / 历史记录</option></select></label>
+              <label>收藏状态<select id="history-favorite"><option value="all">收藏不限</option><option value="yes">仅收藏</option><option value="no">未收藏</option></select></label>
+              <button class="button primary" data-close>查看结果</button>
+            </dialog>
+            <div class="filter-chips"></div>
+          </div>
+          <div class="history-toolbar selection" hidden><label><input id="history-select-page" type="checkbox">全选本页</label><button id="history-select-all" class="button secondary" type="button">全选筛选结果</button><span id="history-selection" role="status">已选 0 项</span><button id="history-clear" class="button secondary" type="button" disabled>清空选择</button><button id="history-delete" class="button secondary delete-art-button" type="button" disabled>删除所选</button></div>
+          <p id="history-message" class="form-message" role="status" aria-live="polite"></p>
+          <div id="admin-run-history" class="admin-run-history"></div>
+          <nav class="gallery-pagination" aria-label="记录分页"><button id="history-previous" class="button secondary" type="button" disabled>上一页</button><span id="history-page" role="status">第 1 / 1 页</span><button id="history-next" class="button secondary" type="button" disabled>下一页</button></nav>
+        </section>
+      </section>
+      <details class="panel maintenance managed">
+        <summary>数据维护</summary>
+        <div class="gallery-cleanup">
+          <button class="button delete-art-button" id="cleanup-empty-runs" hidden>清理无画面记录</button>
+          <span class="field-note">清理所有账号的空记录，含已收藏的空记录。保留生成中、排队和有画面的作品，统计不变。</span>
+        </div>
+        <div class="database-panel">
+          <button id="database-reset" class="button delete-art-button" disabled>清空生成数据</button>
+          <p>清空作品、原始输出、访客结果和统计，保留密码与配置。有收藏时不可清空。</p>
+          <p id="database-message" class="form-message" role="status"></p>
+        </div>
       </details>
-    <footer><span id="footer-frequency"><i class="dot"></i> 每秒读取服务端状态</span><span>PELICAN WATCH <span class="footer-divider">/</span> 每一次输出，都值得看见。</span><span class="footer-source"><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub 源码 ↗</a><span class="footer-divider">/</span><span>Commit <code>__GIT_COMMIT__</code></span></span></footer>
-  </main>
-
-  <dialog id="guest-dialog" aria-labelledby="settings-title"><section id="guest-panel" class="panel settings-panel" aria-labelledby="settings-title" hidden><div class="dialog-head"><span class="eyebrow">访客生成</span><button type="button" class="icon-button" aria-label="关闭访客生成" data-close>×</button></div><h2 id="settings-title">为你的模型生成</h2><p class="intro">使用自己的接口独立生成一个鹈鹕动画，与本站后台任务分开。</p>
-          <form id="guest-form" autocomplete="off">
-            <label for="base-url">API 地址</label><input id="base-url" type="text" placeholder="https://example.com/v1" required autocomplete="off" maxlength="2048" spellcheck="false" data-secret>
-            <label for="api-key">API Key</label><input id="api-key" type="text" placeholder="仅用于本次请求" required autocomplete="off" maxlength="4096" spellcheck="false" data-secret>
-            <p class="field-note">API 地址部分公开、密钥不公开。输入仅保留在当前页面，结果公开展示 1 小时。</p>
-            <label for="model">模型名称</label><input id="model" value="gpt-6-luna" required maxlength="120" autocomplete="off">
-            <div class="form-row"><div><label for="effort">思考强度</label><select id="effort"><option value="none">none</option><option value="minimal">minimal</option><option selected value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option><option value="ultra">ultra</option></select></div><div><label for="protocol">接口协议</label><select id="protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></div></div>
-            <label for="guest-retries">失败重试次数</label><select id="guest-retries"><option value="0">不重试</option><option value="1">重试 1 次</option><option value="2" selected>重试 2 次（最多 3 次请求）</option><option value="3">重试 3 次</option><option value="5">重试 5 次</option></select>
-            <button type="submit" class="button primary full" id="run"><span aria-hidden="true">▷</span> 生成鹈鹕 SVG</button>
-            <p class="form-message" id="form-message" role="status" aria-live="polite"></p>
-          </form>
-          <div class="request-note"><i class="dot"></i><span>每次请求使用独立会话，只生成一张图<br>结果与脱敏 API 公开 · 密钥不公开</span></div>
-          <section class="guest-results" aria-labelledby="guest-results-title"><h3 id="guest-results-title">访客生成结果 <span id="guest-count">0</span></h3><p id="guest-refresh-status" class="field-note" role="status" hidden></p><p id="guest-empty" class="field-note">暂无访客生成结果</p><div id="guest-results" aria-live="polite" tabindex="0" aria-label="最近访客生成结果"></div></section>
-        </section>
-        </dialog>
-  <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-head"><div><div class="eyebrow">RUN DETAILS</div><h2 id="detail-title">检测记录</h2></div><button class="icon-button" id="close-detail" aria-label="关闭详情">×</button></div><div id="detail-body"></div></dialog>
-  <dialog id="delete-auth-dialog" aria-labelledby="delete-auth-title"><form id="delete-auth-form"><div class="eyebrow">GALLERY MANAGEMENT</div><h2 id="delete-auth-title">删除所选作品</h2><p id="delete-auth-description"></p><p id="delete-auth-error" class="form-message error" role="status" aria-live="polite"></p><div class="delete-auth-actions"><button class="button secondary" type="button" id="delete-auth-cancel" autofocus>取消</button><a class="button primary" id="delete-login-link" href="/admin?return=gallery" hidden>前往统一登录</a><button class="button danger" type="submit" id="delete-auth-submit">确认删除</button></div></form></dialog>
-
-</body>
+      <footer><span class="managed">退出或关闭最后一个登录页会暂停生成。连续失败 2 次自动暂停。</span><span><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <code>__GIT_COMMIT__</code></span></footer>
+    </main>
+    <dialog id="auth-dialog" aria-labelledby="auth-title"><form id="auth-form"><div class="dialog-head"><h2 id="auth-title">登录</h2><button class="icon-button" type="button" aria-label="关闭登录" id="auth-close" data-close>×</button></div><p id="auth-description">请输入管理密码。</p><label for="admin-token">管理密码</label><input id="admin-token" autofocus type="password" autocomplete="current-password" maxlength="256" required><div id="confirm-password-row" hidden><label for="confirm-password">确认密码</label><input id="confirm-password" aria-describedby="auth-error" type="password" autocomplete="new-password" maxlength="256"></div><p id="auth-error" role="status"></p><button class="button primary full" id="auth-submit">登录</button></form></dialog>
+    <dialog id="guest-dialog" aria-labelledby="settings-title"><section id="guest-panel" class="panel settings-panel" aria-labelledby="settings-title" hidden><div class="dialog-head"><h2 id="settings-title">访客生成</h2><button type="button" class="icon-button" aria-label="关闭访客生成" data-close>×</button></div><form id="guest-form" autocomplete="off">
+          <label for="base-url">API 地址</label><input id="base-url" type="text" placeholder="https://example.com/v1" required autocomplete="off" maxlength="2048" spellcheck="false" data-secret>
+          <label for="api-key">API Key</label><input id="api-key" type="text" placeholder="仅用于本次请求" required autocomplete="off" maxlength="4096" spellcheck="false" data-secret>
+          <p class="field-note">地址部分公开，密钥保密。结果公开 1 小时。</p>
+          <label for="model">模型名称</label><input id="model" value="gpt-6-luna" required maxlength="120" autocomplete="off">
+          <div class="form-row"><div><label for="effort">思考强度</label><select id="effort"><option value="none">none</option><option value="minimal">minimal</option><option selected value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option><option value="ultra">ultra</option></select></div><div><label for="protocol">接口协议</label><select id="protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></div></div>
+          <label for="guest-retries">失败重试次数</label><select id="guest-retries"><option value="0">不重试</option><option value="1">重试 1 次</option><option value="2" selected>重试 2 次（最多 3 次请求）</option><option value="3">重试 3 次</option><option value="5">重试 5 次</option></select>
+          <button type="submit" class="button primary full" id="run"><span aria-hidden="true">▷</span> 生成一次</button>
+          <p class="form-message" id="form-message" role="status" aria-live="polite"></p>
+        </form>
+        <section class="guest-results" aria-labelledby="guest-results-title"><h3 id="guest-results-title">访客生成结果 <span id="guest-count">0</span></h3><p id="guest-refresh-status" class="field-note" role="status" hidden></p><p id="guest-empty" class="field-note">暂无访客生成结果</p><div id="guest-results" aria-live="polite" tabindex="0" aria-label="最近访客生成结果"></div></section>
+      </section>
+    </dialog>
+    <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-head"><div><h2 id="detail-title">检测记录</h2></div><button class="icon-button" id="close-detail" aria-label="关闭详情">×</button></div><div id="detail-body"></div></dialog>
+    <dialog id="delete-auth-dialog" aria-labelledby="delete-auth-title"><form id="delete-auth-form"><h2 id="delete-auth-title">删除所选作品</h2><p id="delete-auth-description"></p><p id="delete-auth-error" class="form-message error" role="status" aria-live="polite"></p><div class="delete-auth-actions"><button class="button secondary" type="button" id="delete-auth-cancel" autofocus>取消</button><button type="button" class="button primary" id="delete-login-link" hidden>重新登录</button><button class="button danger" type="submit" id="delete-auth-submit">确认删除</button></div></form></dialog>
+  </body>
 </html>

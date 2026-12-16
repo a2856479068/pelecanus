@@ -1,17 +1,30 @@
 /* The complete day always fits. The time picker offers larger touch targets. */
-.authenticated .mobile-login,.observatory:not(.authenticated) .managed,.authenticated .login-link {display:none}
-.observatory:not(.authenticated) .login-link {margin-left:0}
-#refresh span:first-child {font-size:19px;line-height:1}
+.observatory:not(.authenticated) .managed {display:none}
 .monitor-panel {
   background:linear-gradient(110deg,#193e35,#235345);color:white;border-radius:16px;
   padding:16px 24px 12px;box-shadow:0 4px 12px #13372d0c;
 }
 .summary {display:grid;grid-template-columns:minmax(220px,1fr) minmax(535px,1.6fr);align-items:center;gap:24px}
-.monitor-label,.stats article>span,.model-info p,.timeline-axis,.legend,#timeline-summary,.schedule-row,#monitor-more p {
+.monitor-label,.stats article>span,.model-info p,.timeline-axis,.legend,.schedule-row,#monitor-more p {
   font-size:12px;color:#d0e4db;line-height:18px;
 }
 #plan-state {display:inline-flex;align-items:center;margin-left:6px;padding:1px 8px;color:#fff1ca;background:#ffffff18;border-radius:9px}
-.model-info {min-width:0}
+.model-info {min-width:0;display:flex;flex-direction:column;gap:3px}
+.group-line {display:flex;align-items:center;gap:4px;min-width:0}
+.authenticated #model-title {display:none}
+#gallery-current-group {min-width:0;width:auto;max-width:74%;color:white;background:#ffffff0d;border-color:#ffffff59;font-size:18px;font-weight:600;min-height:40px;padding:6px 9px;text-overflow:ellipsis}
+#gallery-current-group:disabled {opacity:1;border-color:transparent;padding-left:0;background:none}
+#gallery-current-group option {background:white;color:var(--ink)}
+#plan-state {white-space:nowrap;flex:none;font-size:12px}
+#gallery-group-hint {color:#c9dfd6;font-size:12px;order:3}
+.authenticated .model-info {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;align-items:center}
+.group-line {grid-column:1/-1}
+.history-view .monitor-panel:has(#monitor-more[hidden]) :is(.timeline,.timeline-axis,.legend,.timeline-head h3) {display:none}
+.history-view .monitor-panel:has(#monitor-more[hidden]) .timeline-head {margin:0;justify-content:end}
+@media(min-width:990px) {
+  .history-view .monitor-panel:has(#monitor-more[hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 18px}
+  .history-view #queue-status {grid-column:1/-1}
+}
 .model-info h2 {font-size:21px;margin:4px 0}
 .model-info p,.model-info h2,.card-group,.card-body h3 {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stats {display:grid;grid-template-columns:1.25fr 1fr .85fr 1.3fr}
@@ -54,12 +67,9 @@
 #monitor-more p {margin-top:10px}
 #slot-picker {max-width:360px;color:var(--ink)}
 #slot-open {background:#aff3cc;color:var(--primary)}
-.layout {display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
 .gallery-section {min-width:0;container:artwork / inline-size}
-.gallery-head {position:relative;margin-bottom:12px}
-.gallery-head h2 {display:flex;gap:10px;align-items:center}
-.gallery-head .count {background:#dfece5;color:var(--green)}
-.gallery-head select {width:auto;max-width:150px}
+.gallery-head {display:flex;gap:8px;margin-left:auto}
+.gallery-head select {width:auto;max-width:170px;font-size:14px}
 .gallery {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .gallery-group-title {display:flex;gap:12px;align-items:center;grid-column:1/-1;font-size:16px;margin-top:6px}
 .gallery-group-title span {font-size:12px;color:var(--muted);font-weight:400;white-space:nowrap}
@@ -82,35 +92,22 @@
 .card-body h3 {font-size:15px;margin-top:3px}
 .card-body p {color:var(--muted);font-size:12px}
 .card-body .card-error {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--red)}
-.card-actions {display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:auto;padding-top:10px}
+.card-actions {position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:auto;padding-top:10px}
 .card-actions:empty {display:none}
 .card-actions .button {font-size:13px;padding:6px 9px;min-height:34px}
+.card-actions .dropdown {position:static}
+.card-actions .dropdown [data-menu] {bottom:calc(100% - 5px);left:0;right:auto;min-width:min(152px,100%);width:max-content;max-width:100%;z-index:5}
+.card-actions .dropdown:last-child:not(:only-child) [data-menu] {left:auto;right:0}
 .card-actions>.dropdown:last-child {margin-left:auto}
 .card-actions .dropdown:only-child {margin-left:0}
+.card-actions .favorite-label {white-space:nowrap;padding:3px 5px}
 .empty-state,.filter-empty {padding:36px 20px;border:1px dashed #aabeae;border-radius:16px;background:white;text-align:center}
 .empty-art {max-width:240px;display:block;margin:auto auto 16px}
 .empty-state h3 {font-size:20px;margin:12px 0 6px}
 .empty-state p {color:var(--muted);margin-bottom:18px}
 .filter-empty button {margin-left:10px}
 #gallery-refresh-status {background:#fff4d8;color:#754800;padding:10px;margin-bottom:12px}
-aside .settings-panel {padding:16px 20px}
-aside h2 {font-size:16px}
-aside a {font-size:13px}
-.testing-controls {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-.testing-controls>:not(button),#gallery-once {grid-column:1/-1}
-.testing-controls .field-note {margin-top:6px}
-#gallery-account-status:empty {display:none}
-#gallery-test-state {padding:10px;background:#f0f5f2;font-size:13px;border-radius:8px}
-#gallery-current-group {margin:6px 0}
-#gallery-group-hint {margin-top:0}
-#controls-toggle[aria-expanded=true] {font-size:0}
-#controls-toggle[aria-expanded=true]::before {font-size:14px;content:"收起控制"}
-.maintenance,.method-wrap {padding:3px 18px}
-.gallery-cleanup,.method {padding:8px 0 14px}
-.gallery-cleanup {display:flex;align-items:center;gap:14px}
-.method p,.method ol {color:var(--muted)}
-.method ol {padding:0;list-style:none}
-.method h3 {font-size:17px;margin:6px 0}
+.gallery-cleanup {display:flex;align-items:center;gap:14px;padding:12px 0}
 #guest-dialog {width:min(560px,calc(100% - 24px))}
 #guest-panel {border:0}
 #guest-form .full {margin-top:14px}
@@ -131,12 +128,6 @@ aside a {font-size:13px}
 #detail-body details {border-top:1px solid var(--line);padding:4px}
 .history-row {display:flex;width:100%;align-items:center;justify-content:space-between;gap:15px;text-align:left;padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .history-row:hover {background:var(--mint)}
-@media(min-width:601px) {.mobile-login {display:none}}
-@media(min-width:1200px) {
-  .authenticated .layout {grid-template-columns:minmax(0,1fr) 300px}
-  aside {grid-area:1/2}
-  #controls-toggle {display:none}
-}
 @container artwork (min-width:1000px) {
   .authenticated .filter-options[open]:not(:modal) {grid-template-columns:repeat(6,minmax(0,1fr))}
 }
@@ -146,34 +137,26 @@ aside a {font-size:13px}
 @container artwork (width < 976px) {.gallery {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container artwork (width < 728px) {
   .gallery {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-  .gallery-head .tools {gap:6px}
-  .gallery-head select {max-width:124px}
-  .card-body {padding:10px}
+  .card-body {padding:10px 8px}
   .card-top {gap:4px}
   .card-top .badge {padding:2px 5px}
 }
 @container artwork (width < 510px) {
-  .gallery-head {gap:8px}
-  .gallery-head .tools {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr) auto;flex:1 0 100%}
-  .gallery-head select,.gallery-head button {font-size:13px;max-width:none;width:100%;padding-inline:6px}
-  #batch-mode {position:absolute;right:0;top:0;width:auto;min-height:44px;padding-inline:12px}
-  .gallery-head h2 {min-height:44px}
   .card-top>span:first-child {display:none}
   .card-top time {font-size:12px}
   .card-top .badge {font-size:12px;padding:1px 4px}
   .card-top .badge::before {display:none}
   .card-group {display:none}
-  .card-actions .favorite-button {font-size:12px}
-  .card-actions .favorite-button[aria-pressed=true] {font-size:0}
-  .card-actions .favorite-button[aria-pressed=true]::after {content:"★ 已收藏";font-size:12px}
   .card-body h3 {font-size:14px}
-  .card-actions {gap:0;justify-content:space-between;padding-top:3px}
-  .card-actions .button {padding:4px;border:none;min-width:44px}
+  .card-actions {justify-content:space-between;padding-top:3px}
+  .card-actions .button {padding:2px;border:none;min-width:44px;font-size:12px}
   .card-actions .dropdown:last-child {margin:0}
-  .dropdown:last-child:not(:only-child) [data-menu] {right:0}
-  .dropdown [data-menu] {right:-6px;min-width:140px}
-  .dropdown:only-child [data-menu] {right:auto;left:0}
-  .run-card .dropdown:not(:last-child) [data-menu] {left:50%;right:auto;transform:translateX(-50%)}
+  .card-actions {flex-wrap:nowrap;gap:0}
+  .card-actions .favorite-button {font-size:0;gap:0}
+  .card-actions .favorite-button::after {content:"☆";font-size:20px}
+  .card-actions .favorite-button[aria-pressed=true]::after {content:"★";font-size:20px}
+  .card-actions .dropdown [data-menu] {min-width:132px;bottom:100%}
+  .card-actions .dropdown [data-menu] .button {font-size:12px;padding-inline:6px}
 }
 @container artwork (width < 324px) {.gallery {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:870px) {
@@ -181,22 +164,17 @@ aside a {font-size:13px}
   .stats article {padding-left:14px}
   .stats article:first-child {border:0;padding:0}
   .stats strong,#countdown {font-size:19px;line-height:28px}
-  #timeline-summary,#frequency {display:none}
+  #frequency {display:none}
   .legend {gap:7px}
 }
 @media(max-width:600px) {
-  .page-head {gap:8px}
-  .page-head h1 {font-size:21px}
-  .page-head .tools {gap:6px}
-  .page-head .button,aside .button {font-size:13px;padding-inline:10px}
-  #refresh {min-width:44px}
-  #refresh span+span {display:none}
   .monitor-panel {padding:11px 14px;border-radius:12px}
-  .model-info {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
-  .model-info h2 {grid-area:1/1;font-size:17px;margin:0}
-  .monitor-label {grid-area:1/2;align-self:center;font-size:0}
+  .model-info {gap:4px}
+  .group-line {justify-content:space-between}
+  #gallery-current-group {font-size:16px;min-height:44px;max-width:70%}
+  .model-info h2 {font-size:17px;margin:0}
   #plan-state {font-size:12px}
-  .model-info p {grid-column:1/-1}
+  .model-info p {min-width:0}
   .stats article {padding-left:9px}
   .stats strong,#countdown {font-size:17px}
   .stats small {font-size:12px;margin-left:1px}
@@ -209,17 +187,19 @@ aside a {font-size:13px}
   .legend i {width:7px;height:7px;margin-right:3px}
   .legend span {white-space:nowrap}
   .monitor-toggle {min-height:44px}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) .timeline-head {grid-area:1/2}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 6px}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) .summary {display:contents}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) .stats {display:none}
+  .history-view #gallery-group-hint {display:none}
+  .history-view .model-info {grid-template-columns:minmax(0,1fr)}
+  .history-view #queue-status {grid-column:1/-1}
   .timeline button {height:18px}
   .schedule-row {display:flex;gap:8px}
   .schedule-row #frequency {display:inline;margin:0}
   #monitor-more .tools {display:grid;grid-template-columns:1fr 1fr}
   #slot-picker {grid-column:1/-1;max-width:none}
-  aside .settings-panel {padding:8px 12px}
-  .layout {gap:10px;margin-top:10px}
-  .monitor-panel {margin-top:12px}
-  .login-link {display:none}
-  .summary {gap:8px}
-  .gallery-head {margin-bottom:10px}
+  .summary {gap:6px}
   .gallery-cleanup {align-items:start;flex-direction:column}
   #detail-dialog {width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0}
   #detail-dialog .dialog-head,#detail-body {padding:14px}
