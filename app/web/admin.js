@@ -235,7 +235,7 @@ function renderGroups() {
 }
 function renderCurrentGroup() {
   const select = $('current-group');
-  const groups = testingState?.groups || loopGroups;
+  const groups = loopGroups;
   const signature = JSON.stringify(groups);
   if (select.dataset.signature !== signature) {
     select.replaceChildren(new Option('请选择循环组', ''), ...groups.map(group => {
@@ -477,10 +477,14 @@ async function enterAdmin() {
     location.replace(destination === 'records' ? '/admin/records' : '/');
     return;
   }
-  showConfig(await api('/api/admin/settings'));
-  void refreshCodex();
-  await Promise.all([refreshNodes(), refreshState(), refreshGroups()]);
+  // Finish loading before exposing the editor. A late initial editGroup()
+  // must never replace a new draft or turn creation into an update.
+  const [settings, groups] = await Promise.all([api('/api/admin/settings'), api('/api/admin/groups')]);
+  loopGroups = groups;
+  showConfig(settings);
+  renderGroups();
   editGroup(loopGroups.find(group => group.id === config.active_group_id));
+  void refreshCodex();
   if ($('auth-dialog').open) $('auth-dialog').close();
 }
 async function load() {
@@ -600,9 +604,6 @@ $('bulk-run').addEventListener('click', () => action(async () => {
 }));
 liveAuthLoading = true;
 load().finally(() => { liveAuthLoading = false; });
-setInterval(() => {
-  if (authenticated && !busy && !$('node-dialog').open) refreshNodes().catch(error => message(error.message,true));
-}, 5000);
 
 window.addEventListener('focus', async () => {
   if (busy || groupBusy || liveAuthLoading) return;

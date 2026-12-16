@@ -19,6 +19,8 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
       active_group_name:'快速测试',group_ready:true,group_requires_codex:true,group_schedule_version:2,interval_seconds:3,
       task_prompt:'创建一个鹈鹕骑自行车的 SVG 动画。',timeout_seconds:600,retry_count:0,max_output_tokens:16000,
       enabled:false,guest_enabled:false,next_run:null,pause_reason:''};
+    let finishInitialRead;
+    const firstGroups = new Promise(resolve => { finishInitialRead = resolve; });
     let preparing=false, stopping=false, running=null, accountReads=0;
     const models = [
       {model:'gpt-6-astra',name:'GPT-6 Astra',efforts:['high','ultra']},
@@ -44,7 +46,10 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
         if (req.method()==='POST') Object.assign(config,req.postDataJSON());
         return reply(config);
       }
-      if (url.pathname==='/api/admin/groups' && req.method()==='GET') return reply(groups);
+      if (url.pathname==='/api/admin/groups' && req.method()==='GET') {
+        await firstGroups;
+        return reply(groups);
+      }
       if (url.pathname==='/api/admin/groups' && req.method()==='POST') {
         const data=req.postDataJSON(), group={id:groups.length+1,...data,members:data.pairs};
         delete group.pairs; groups.push(group); return reply(group);
@@ -75,7 +80,11 @@ const output = path.join(__dirname, '../.runtime/group-scheduling');
       page.on('pageerror',error=>errors.push(error.message));
       page.on('console',message=>{if(message.type()==='error') errors.push(message.text());});
     }
+    const loading = admin.waitForRequest(req=>req.url().endsWith('/api/admin/groups'));
     await admin.goto('http://pelican.test/admin');
+    await loading;
+    assert.equal(await admin.locator('#new-loop-group').isVisible(),false,'late group data cannot overwrite a new draft');
+    finishInitialRead();
     await gallery.goto('http://pelican.test/');
     await admin.waitForFunction(()=>!document.querySelector('#current-group').disabled);
     await gallery.waitForFunction(()=>!document.querySelector('#gallery-current-group').disabled);
