@@ -1,4 +1,25 @@
 let timelineSignature;
+function selectSlot(index, focus = false) {
+  const buttons = $('timeline').children;
+  if (!buttons.length) return;
+  const selected = Math.max(0, Math.min(index, buttons.length - 1));
+  Array.from(buttons).forEach((button, i) => button.tabIndex = i === selected ? 0 : -1);
+  $('slot-picker').value = String(selected);
+  $('slot-prev').disabled = selected === 0;
+  $('slot-next').disabled = $('slot-latest').disabled = selected === buttons.length - 1;
+  if (focus) buttons[selected].focus();
+}
+document.getElementById('timeline').addEventListener('keydown', event => {
+  const current = Number(event.target.dataset.slot);
+  const keys = {ArrowLeft:current-1, ArrowRight:current+1, Home:0, End:49};
+  if (Object.hasOwn(keys, event.key)) { event.preventDefault(); selectSlot(keys[event.key], true); }
+});
+document.getElementById('slot-picker').onchange = event => selectSlot(Number(event.target.value));
+document.getElementById('slot-prev').onclick = () => selectSlot(Number($('slot-picker').value) - 1);
+document.getElementById('slot-next').onclick = () => selectSlot(Number($('slot-picker').value) + 1);
+document.getElementById('slot-latest').onclick = () => selectSlot(49);
+document.getElementById('slot-open').onclick = () => $('timeline').children[$('slot-picker').value]?.click();
+
 function renderTimeline() {
   const minutes = 30;
   const interval = minutes * 60;
@@ -10,8 +31,11 @@ function renderTimeline() {
   for (const run of state.timeline) buckets[Math.floor((run.started-first) / interval)]?.push(run);
   $('timeline-summary').textContent = `按请求开始时间汇总 · ${count} 个时段`;
   $('timeline-interval').textContent = `每个色块 = ${minutes} 分钟`;
-  $('timeline').style.gridTemplateColumns = `repeat(${count}, minmax(8px, 1fr))`;
-  const fragments = document.createDocumentFragment();
+  $('timeline').style.gridTemplateColumns = `repeat(${count}, minmax(0, 1fr))`;
+  const prev = $('timeline').querySelector('button[tabindex="0"]');
+  const hadFocus = prev && document.activeElement === prev;
+  const follow = !prev || (!hadFocus && prev === $('timeline').lastElementChild);
+  const fragments = document.createDocumentFragment(), options = [];
   for (let i = 0; i < count; i++) {
     const start = end - (count - i) * interval;
     const group = buckets[i];
@@ -20,10 +44,15 @@ function renderTimeline() {
     button.className = status;
     button.title = `${date(start)} · ${group.length} 次请求 · ${labels[status] || '无记录'}`;
     button.setAttribute('aria-label', button.title + '，查看详情');
-    button.addEventListener('click', () => showSlot(start, group));
+    button.dataset.slot = i;
+    button.dataset.start = start;
+    options.unshift(new Option(button.title, i));
+    button.addEventListener('click', () => { selectSlot(i); showSlot(start, group); });
     fragments.append(button);
   }
   $('timeline').replaceChildren(fragments);
+  $('slot-picker').replaceChildren(...options);
+  selectSlot(follow ? count-1 : (Number(prev.dataset.start)-first)/interval, hadFocus);
   timelineSignature = signature;
 }
 
@@ -42,7 +71,9 @@ function renderGallery() {
   updateSelectionControls();
   const filtered = ['filter', 'protocol-filter', 'source-filter', 'effort-filter', 'svg-filter', 'account-filter', 'favorite-filter']
     .some(id => $(id).value !== 'all');
-  $('empty-state').hidden = galleryTotal > 0 || filtered;
+  $('gallery-count').textContent = galleryTotal;
+  document.querySelector('.gallery-pagination').hidden = !galleryTotal;
+  $('empty-state').hidden = galleryTotal > 0 || filtered || !$('gallery-refresh-status').hidden;
   $('filter-empty').hidden = galleryTotal > 0 || !filtered;
   $('gallery-page').textContent = `第 ${galleryPage} / ${galleryPages} 页 · 共 ${galleryTotal} 条`;
   $('previous-page').disabled = polling || galleryPage <= 1;
@@ -60,8 +91,24 @@ function renderGallery() {
       ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
       : r.has_svg
       ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
-      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '模型正在创作' : '暂无可预览的动画'}</span>`;
-    return heading + `<article class="run-card" data-started="${Number(r.started)}"><label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> 选择 #${r.id}</label><button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看结果 ↗</span></button><div class="card-body"><div class="card-top"><time>${date(r.started)}</time>${badge(r.status)}</div><p>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</p>${adminAuthenticated ? `<p class="record-account">${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</p>` : ''}<p class="card-model">${escapeHTML(r.model)} · ${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p><p>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} · 鹈鹕骑行动画</p><div class="card-actions">${svgDownload(r)}${favoriteButton(r)}<button class="button secondary delete-run" type="button" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div></div></article>`;
+      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '模型正在创作' : r.status === 'queued' ? '等待生成' : '暂无可预览的动画'}</span>`;
+    const downloads = svgDownload(r);
+    const more = adminAuthenticated ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 更多操作">•••</summary>
+      <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div></details>` : '';
+    return heading + `<article class="run-card" data-started="${Number(r.started)}">
+      <label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> #${r.id}</label>
+      <button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看结果 ↗</span></button>
+      <div class="card-body">
+        <div class="card-top"><span>#${r.id}</span><time>${date(r.started)}</time>${badge(r.status)}</div>
+        <h3 title="${escapeHTML(r.model)}">${escapeHTML(r.model)}</h3>
+        <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
+        ${r.status === 'error' && r.error ? `<p class="card-error">${escapeHTML(r.error)}</p>` : ''}
+        <p class="card-group">${escapeHTML(r.group_name || r.node_name || '历史记录')}${adminAuthenticated ? ' · '+escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点')) : ''}</p>
+        <div class="card-actions">${favoriteButton(r)}
+          ${downloads ? `<details class="dropdown"><summary class="button">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
+          ${more}
+        </div>
+      </div></article>`;
   }).join('');
   reconcileCards(template.content);
   updateSelectionControls();

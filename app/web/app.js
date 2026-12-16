@@ -91,9 +91,11 @@ function cleanRunIds(ids) {
   return [...new Set((Array.isArray(ids) ? ids : [ids]).filter(id => Number.isSafeInteger(id) && id > 0))];
 }
 function renderAuthState() {
+  document.body.classList.toggle('authenticated', adminAuthenticated);
+  if (!adminAuthenticated && document.body.classList.contains('selecting')) $('batch-mode').click();
   $('gallery-logout').hidden = !adminAuthenticated;
   $('gallery-auth-state').textContent = adminAuthenticated ? '已登录管理 · 收藏作品不可删除' : '管理登录后可收藏和删除';
-  $('account-filter').hidden = !adminAuthenticated;
+  $('account-filter').closest('label').hidden = !adminAuthenticated;
   if (!adminAuthenticated) {
     accountSyncController?.abort();
     $('gallery-account-status').textContent = '';
@@ -101,6 +103,7 @@ function renderAuthState() {
     $('account-filter').replaceChildren(new Option('全部账号 / 接入方式', 'all'));
     records.forEach(run => { delete run.account_label; delete run.account_fingerprint; });
   }
+  PelicanUI.renderFilters();
   renderGallery();
   renderTestingControls();
 }
@@ -269,14 +272,17 @@ function renderTestingControls() {
   $('gallery-sync-account').textContent = accountSyncing ? '取消同步' : '同步账号与模型';
   $('gallery-account-hint').textContent = accountSyncing ? '正在读取，仅本次点击触发。取消后不会继续同步模型。'
     : active || state?.stopping ? '暂停生成后可以同步账号，不会自动扫描。'
-    : state?.account_sync_required ? '请先手动同步账号，再开始生成。' : '账号已同步；换号后请手动同步，不会自动扫描。';
+    : state?.account_sync_required ? '' : '账号已同步；换号后请手动同步，不会自动扫描。';
+  $('gallery-sync-account').classList.toggle('primary', Boolean(needsAccount && !active));
+  $('gallery-stop').classList.toggle('primary', Boolean(active));
+  $('gallery-start').classList.toggle('primary', !active && !needsAccount);
   const running = state?.timeline.find(run => run.id === state.running);
   $('gallery-test-state').textContent = offline ? '服务未连接，状态待确认' : state?.stopping ? '正在暂停…' : state?.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}` : state?.settings.enabled ? '循环已开启，等待下一轮' : state?.settings.pause_reason || '生成已暂停';
   const select = $('gallery-current-group'), groups = state?.groups || [];
   const signature = JSON.stringify(groups);
   if (select.dataset.signature !== signature) {
     select.replaceChildren(new Option('请选择循环组', ''), ...groups.map(group => {
-      const option = new Option(`${group.name} · ${group.members.length} 个模型 · 每轮 ${group.members.reduce((total, pair) => total + (pair.repeat_count ?? 1), 0)} 次${group.enabled ? '' : '（已停用）'}`, group.id);
+      const option = new Option(`${group.name}${group.enabled ? '' : '（已停用）'}`, group.id);
       option.disabled = !group.enabled || !group.members.length;
       return option;
     }));
@@ -333,6 +339,7 @@ addEventListener('pelican-account-changed', () => {
 
 $('cleanup-empty-runs').addEventListener('click', async () => {
   if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
+  if (!confirm('将清理所有账号中没有画面的记录，包括已收藏的空记录，且不受当前筛选限制。确认清理？')) return;
   // Cleanup spans all accounts and filters; eligibility is rechecked atomically.
   deleteBusy = true;
   updateSelectionControls();
@@ -419,7 +426,10 @@ function renderState() {
   queueStatus.textContent = queued.length ? `本轮待生成 ${state.queued_runs ?? queued.length} 次：${queued.join('、')} · 每次结束后按本组间隔继续` : '';
   $('frequency').textContent = `结束后等 ${PelicanLive.interval(config.interval_seconds)} / 按组内顺序`;
   $('footer-frequency').textContent = `每秒同步状态 · 每张结束后间隔 ${PelicanLive.interval(config.interval_seconds)}`;
-  $('guest-panel').hidden = !config.guest_enabled;
+  $('plan-state').textContent = config.enabled ? '循环中' : '已暂停';
+  $('site-name').title = $('site-name').textContent;
+  $('guest-open').hidden = $('guest-panel').hidden = !config.guest_enabled;
+  if (!config.guest_enabled && $('guest-dialog').open) $('guest-dialog').close();
   $('run').disabled = guestBusy || !config.guest_enabled;
   if (!guestBusy) $('run').innerHTML = config.guest_enabled ? '<span aria-hidden="true">▷</span> 生成一个鹈鹕动画' : '访客生成暂未开放';
   renderTimeline();
@@ -430,7 +440,7 @@ function renderState() {
 function updateClock() {
   if (!PelicanLive.fresh()) { $('countdown').textContent = '待同步'; return; }
   if (latestDisplayedRun && $('last-duration')) $('last-duration').textContent = formatDuration(latestDisplayedRun);
-  if (!state?.settings.enabled) { $('countdown').textContent = '— : —'; return; }
+  if (!state?.settings.enabled) { $('countdown').textContent = '已暂停'; return; }
   if (state.running || state.preparing || state.stopping || state.settings.next_run == null) {
     $('countdown').textContent = state.stopping ? '停止中' : '生成中';
     return;
@@ -449,7 +459,7 @@ async function showDetail(id) {
     const r = await api(`/api/runs/${id}`);
     if (sequence !== detailSequence) return;
     $('detail-title').textContent = `鹈鹕动画 · ${date(r.started)}`;
-    $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的鹈鹕骑行 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<details open><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details><div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
+    $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的鹈鹕骑行 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" ${adminAuthenticated ? '' : 'hidden'} type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div><details><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
     $('delete-detail').addEventListener('click', () => askDelete(id));
     if ($('detail-image')) $('detail-image').src = `/api/runs/${id}/svg`;
     $('detail-body').querySelector('[data-favorite-run]')?.addEventListener('click', () => toggleFavorite(id, !r.favorite));
@@ -588,6 +598,13 @@ function addGuestResult(result) {
   $('guest-results').append(card);
 }
 
+const compactControls = matchMedia('(max-width:1199px)');
+function layoutControls() {
+  $('controls-body').hidden = compactControls.matches;
+  $('controls-toggle').setAttribute('aria-expanded', String(!compactControls.matches));
+}
+compactControls.addEventListener('change', layoutControls);
+layoutControls();
 $('refresh').addEventListener('click', () => { void refresh(); void refreshGuestResults(); });
 ['filter','protocol-filter','source-filter','effort-filter','svg-filter','group-filter','account-filter','favorite-filter'].forEach(id => {
   $(id).addEventListener('change', () => { selectedRuns.clear(); updateSelectionControls(); refresh(1); });
@@ -676,7 +693,7 @@ function acceptServerState(value) {
 }
 PelicanLive.start(value => {
   acceptServerState(value);
-  $('connection').textContent = '已连接 · 每秒从服务端同步状态';
+  $('connection').textContent = '已连接';
   $('connection').className = 'connection online';
   liveRecordSignature = JSON.stringify([value.authenticated, PelicanLive.timelineKey(value)]);
   if (liveRecordSignature !== displayedRecordSignature && !polling && galleryRetryTimer === null) {

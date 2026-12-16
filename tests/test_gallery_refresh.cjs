@@ -94,6 +94,7 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     f.items[1].favorite=true;
     await f.page.locator('[data-favorite-run="405"][aria-pressed="true"]').waitFor();
     assert.ok(await preview.evaluate(frame=>frame.isConnected),'favorite changes cannot restart another animation');
+    await f.page.locator('#guest-open').click();
     await f.page.locator('#base-url').fill('https://example.com/v1');
     await f.page.locator('#api-key').fill('fixture');
     await f.page.locator('#run').click();
@@ -158,6 +159,7 @@ const run = (id, status='running') => ({id,status,model:'fixture',effort:'low',p
     await f.page.waitForFunction(()=>!document.getElementById('refresh').disabled);
     await f.page.locator('#next-page').click();
     await f.page.waitForFunction(()=>!document.getElementById('refresh').disabled);
+    await f.page.locator('#batch-mode').click();
     await f.page.locator('[data-select-run="404"]').check();
     f.items=[run(404,'success'),run(405,'success')];
     await waitFinished(f.page);

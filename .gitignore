@@ -42,6 +42,9 @@
 !/app/web/preview-bridge.js
 !/app/web/gif-export.js
 !/app/web/style.css
+!/app/web/ui.css
+!/app/web/ui.js
+!/app/web/gallery.css
 !/app/web/favicon.svg
 !/app/web/favicon.ico
 !/zeabur/

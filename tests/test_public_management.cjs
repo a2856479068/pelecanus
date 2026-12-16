@@ -88,9 +88,13 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     modelError=false;
     await page.locator('#gallery-sync-account').click(); await ready();
     await admin.waitForFunction(()=>document.querySelector('#codex-status').textContent.includes('账号 b'));
+    await page.locator('[aria-controls="extra-filters"]').click();
     await page.locator('#account-filter').selectOption('acct-aaaaaaaaaaaa');
     await page.waitForFunction(()=>!document.querySelector('#account-filter').disabled);
+    await page.locator('#batch-mode').click();
     await page.locator('[data-select-run="3"]').check();
+    await page.locator('details.maintenance summary').click();
+    page.once('dialog', dialog => { assert.match(dialog.message(), /所有账号/); return dialog.accept(); });
     await page.locator('#cleanup-empty-runs').click();
     await page.waitForFunction(()=>document.querySelector('#operation-message').textContent.includes('已清理 2 条'));
     assert.equal(await page.locator('[data-select-run="3"]').count(),0);
@@ -99,7 +103,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.match(await page.locator('#gallery').innerText(),/#1/);
     assert.match(await page.locator('#selected-run-count').innerText(),/已选 0 项/);
     assert.equal(cleanupCalls,1);
-    const output=path.join(__dirname,'../.runtime/public-management');fs.mkdirSync(output,{recursive:true});
+    const output=path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pelican-')), 'public-management');fs.mkdirSync(output,{recursive:true});
     await page.screenshot({path:path.join(output,'desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:path.join(output,'mobile.png'),fullPage:true});
