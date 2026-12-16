@@ -7,11 +7,13 @@ const effortOrder = ['none','minimal','low','medium','high','xhigh','max','ultra
 const effortLabels = {none:'none · 无',minimal:'minimal · 极低',low:'low · 低',medium:'medium · 中',high:'high · 高',xhigh:'xhigh · 极高',max:'max · 最大',ultra:'ultra · 超高'};
 
 async function requestLogin(next = '') {
+  if (personalMode) { operationMessage('请通过本机地址打开页面。', true); return; }
   entry = next;
   $('login-button').disabled = true;
   try {
     const status = await refreshAuth();
     if (status.authenticated) { openEntry(); return; }
+    if (personalMode) { entry = ''; return; }
     setup = !status.configured;
     $('auth-title').textContent = setup ? '首次设置密码' : '登录';
     $('auth-description').textContent = setup ? (status.setup_allowed ? '请设置 6–256 位密码' : '请先在本机设置密码') : '';

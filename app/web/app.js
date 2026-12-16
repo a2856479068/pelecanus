@@ -3,7 +3,7 @@ const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&'
 const date = (seconds, full = false) => PelicanLive.date(seconds, full);
 let state, records = [], galleryPage = 1, galleryPages = 1, galleryTotal = 0, polling = false, guestBusy = false, deleteBusy = false, selectionBusy = false, testingBusy = false, adminAuthenticated = false, pendingDeleteIds = [], detailSequence = 0, latestDisplayedRun = null;
 let liveRecordSignature = '', displayedRecordSignature = null, galleryRefreshPromise, queuedGalleryPage = null, galleryRetryTimer = null, guestPolling = false;
-let groupSelecting = false;
+let groupSelecting = false, personalMode = false;
 let accountSyncing = false, accountSyncController;
 
 function elapsedSeconds(run, now = PelicanLive.now()) {
@@ -103,8 +103,9 @@ function renderAuthState() {
     clearWorkspace();
     if ($('delete-auth-dialog').open) renderDeleteDialog();
   }
-  $('login-button').hidden = adminAuthenticated;
-  $('gallery-logout').hidden = !adminAuthenticated;
+  $('login-button').hidden = personalMode || adminAuthenticated;
+  $('gallery-logout').hidden = personalMode || !adminAuthenticated;
+  if (personalMode && $('auth-dialog').open) $('auth-dialog').close();
   $('gallery-auth-state').textContent = '跳过收藏和进行中的作品';
   $('account-filter').closest('label').hidden = !adminAuthenticated;
   if (!adminAuthenticated) {
@@ -130,6 +131,7 @@ function renderAccountFilter(accounts = []) {
 }
 async function refreshAuth() {
   const status = await api('/api/auth/status');
+  personalMode = Boolean(status.personal_mode);
   adminAuthenticated = Boolean(status.authenticated);
   renderAuthState();
   return status;
@@ -142,7 +144,7 @@ function renderDeleteDialog() {
     : `登录后重新确认删除这 ${count} 项作品。`;
   $('delete-auth-submit').hidden = !adminAuthenticated;
   $('delete-auth-submit').disabled = deleteBusy;
-  $('delete-login-link').hidden = adminAuthenticated;
+  $('delete-login-link').hidden = personalMode || adminAuthenticated;
 }
 async function askDelete(ids, account = 'all') {
   if (deleteBusy) return;
@@ -154,7 +156,7 @@ async function askDelete(ids, account = 'all') {
   updateSelectionControls();
   $('delete-auth-error').textContent = '';
   try {
-    await refreshAuth();
+    if (!personalMode) await refreshAuth();
     deleteBusy = false;
     renderDeleteDialog();
     if (!$('delete-auth-dialog').open) $('delete-auth-dialog').showModal();
@@ -631,6 +633,7 @@ $('delete-login-link').onclick = () => {
   void requestLogin('delete');
 };
 $('gallery-logout').addEventListener('click', async () => {
+  if (personalMode) return;
   try {
     if ((state?.settings.enabled || state?.running || state?.preparing) && !confirm('退出会暂停生成，确认退出？')) return;
     await api('/api/auth/logout', {});
@@ -645,10 +648,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 
 function acceptServerState(value) {
   if (state && value.server_time < state.server_time) return;
+  const firstSnapshot = !state;
   const guestOpened = value.settings.guest_enabled && !state?.settings.guest_enabled;
   state = value;
   if (guestOpened) void refreshGuestResults();
-  if (adminAuthenticated !== Boolean(value.authenticated)) {
+  if (firstSnapshot || personalMode !== Boolean(value.personal_mode) || adminAuthenticated !== Boolean(value.authenticated)) {
+    personalMode = Boolean(value.personal_mode);
     adminAuthenticated = Boolean(value.authenticated);
     renderAuthState();
   }

@@ -26,13 +26,12 @@ from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
-from local_runtime import lock_file
+from local_runtime import acquire_instance_lock, direct_local_request
 from run_queries import (LIST_SELECT, account_filter, account_options, gallery_page,
                          install_run_indexes, live_timeline, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
-LOCK_WAIT = 45
 MAX_RESPONSE = 2 * 1024 * 1024
 SESSION_TTL = 30 * 24 * 60 * 60
 SESSION_COOKIE = "pelican_session"
@@ -831,9 +830,9 @@ class Monitor:
                 config['active_group_id'] = (first_group[0] if first_group else legacy_group) if saved_config.get('schedule_mode') == 'groups' else legacy_group
             config['schedule_mode'] = 'groups'
             config.update(enabled=False, next_run=None, consecutive_failures=0,
-                          pause_reason='程序已启动并暂停，请在后台手动同步账号后开始')
+                          pause_reason='已暂停，请先同步账号')
             self.store_settings(db, config)
-            self._invalidate_account(db, '尚未同步本次启动的账号，请在后台点击“同步账号与模型”')
+            self._invalidate_account(db, '尚未同步账号，请点击“同步账号”')
             for row in db.execute("SELECT id,tests FROM runs WHERE status='running'").fetchall():
                 tests = json.loads(row["tests"])
                 for test in tests.values():
@@ -989,7 +988,7 @@ class Monitor:
         with self.lock:
             if self.page_watch_deadline is not None and time.monotonic() >= self.page_watch_deadline:
                 latest = max(self.page_clients.values(), key=lambda value:value['expires'], default={})
-                reason = ('最后一个已登录的鹈鹕页面已关闭，生成已暂停' if latest.get('leaving') else
+                reason = ('最后一个操作页面已关闭，生成已暂停' if latest.get('leaving') else
                           '鹈鹕页面连接已中断超过 3 分钟，生成已暂停；请重新连接并手动同步账号')
                 self.pause_for_exit(reason)
 
@@ -1442,7 +1441,7 @@ class Monitor:
                     raise CodexAccountError(status['message'], status.get('error_code', 'not_logged_in'))
                 candidate = status.get('account_fingerprint', '')
                 if not re.fullmatch(r'acct-[0-9a-f]{12}', candidate):
-                    raise CodexAccountError('尚无可用的账号标记，请在后台手动同步账号后重试')
+                    raise CodexAccountError('尚无可用的账号标记，请手动同步账号后重试')
                 account_fingerprint = candidate
                 account_label = status.get('account_label') or f'个人账号 {candidate[5:]}'
             with self.lock, self.db() as db:
@@ -2150,14 +2149,18 @@ class Handler(BaseHTTPRequestHandler):
             cookie["secure"] = True
         return cookie.OutputString()
 
+    @property
+    def personal_mode(self):
+        return getattr(self.server, "personal_mode", False)
+
     def authorized(self):
+        if self.personal_mode:
+            return direct_local_request(self)
         return any(self.server.monitor.authenticated(token)
                    for token in (self.bearer_token(), self.cookie_token()) if token)
 
     def local_setup(self):
-        host = parse.urlsplit("http://" + self.headers.get("Host", "")).hostname
-        return (self.server.server_address[0] in ("127.0.0.1", "::1") and host in ("127.0.0.1", "localhost", "::1")
-                and self.client_address[0] in ("127.0.0.1", "::1") and not self.headers.get("Forwarded") and not self.headers.get("X-Forwarded-For"))
+        return not self.personal_mode and direct_local_request(self)
 
     def page_stream(self, query):
         monitor = self.server.monitor
@@ -2204,7 +2207,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.page_stream(url.query)
             if url.path == "/api/auth/status":
                 return self.send({"configured": monitor.password_configured(), "setup_allowed": self.local_setup(),
-                                  "authenticated": self.authorized()})
+                                  "authenticated": self.authorized(), "personal_mode": self.personal_mode})
             if url.path == "/api/guest/results":
                 return self.send(monitor.guest_results())
             guest_match = re.fullmatch(r"/api/guest/results/([0-9a-f]{24})(/svg|/html)?",url.path)
@@ -2267,7 +2270,8 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/admin/codex":
                     return self.send(monitor.codex_snapshot())
             if url.path == "/api/state":
-                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline")), authenticated=self.authorized()))
+                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline")),
+                                      authenticated=self.authorized(), personal_mode=self.personal_mode))
             if url.path == "/api/runs":
                 params = parse.parse_qs(url.query)
                 include_account = self.authorized()
@@ -2338,6 +2342,8 @@ class Handler(BaseHTTPRequestHandler):
             values = json.loads(self.rfile.read(length))
             if not isinstance(values, dict):
                 raise ValueError("请求必须为 JSON 对象")
+            if self.personal_mode and self.path.startswith("/api/auth/"):
+                return self.send({"error": "本机个人模式无需登录"}, status=404)
             if self.path == "/api/auth/setup":
                 if not self.local_setup():
                     return self.send({"error":"首次设置密码仅允许在服务所在机器完成"},status=403)
@@ -2451,26 +2457,6 @@ def _request_stop(*_):
     raise KeyboardInterrupt
 
 
-def acquire_instance_lock(directory):
-    """取得数据目录的独占锁，调用方需持有返回的文件对象，否则锁会随之释放。
-
-    平台重建容器时旧实例可能还在停止过程中，宽限期内它仍然活着并持有锁，因此放弃
-    之前留出一段重试窗口，免得把能自愈的竞争变成部署失败。窗口要盖过平台的停止宽限
-    期（Kubernetes 默认 30 秒），否则旧实例还没退干净，新实例就先放弃了。
-    """
-    instance_lock = (directory / "server.lock").open("a+b")
-    deadline = time.monotonic() + LOCK_WAIT
-    while True:
-        try:
-            lock_file(instance_lock)
-            return instance_lock
-        except OSError:
-            if time.monotonic() >= deadline:
-                raise SystemExit(f"此数据目录已有检测服务运行（已等待 {LOCK_WAIT} 秒），"
-                                 "不能启动第二个调度进程") from None
-            time.sleep(1)
-
-
 def open_public_page(host, port):
     """Open the local gallery only after this instance has bound its HTTP port."""
     if host not in ("127.0.0.1", "localhost") or os.environ.get("PELICAN_OPEN_BROWSER", "1") == "0":
@@ -2530,6 +2516,7 @@ def main():
     # 配置齐备之后才开端口，免得平台的健康探针先看到一个随即退出的服务。
     server = ThreadingHTTPServer((host, port), Handler)
     server.monitor = monitor
+    server.personal_mode = host in ("127.0.0.1", "localhost") and not token
     threading.Thread(target=monitor.scheduler, daemon=True).start()
     print(f"Pelican Watch: http://{host}:{port}", flush=True)
     # PID 1 不执行信号的默认处置，不接管 SIGTERM 就只能等平台宽限期结束后被 SIGKILL。

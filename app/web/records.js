@@ -196,7 +196,7 @@ window.PelicanRecords = (() => {
   $('history-delete').addEventListener('click', () => deleteHistory([...selectedHistory]));
   $('database-reset').addEventListener('click', async () => {
     if (busy || testingState?.running || testingState?.preparing || testingState?.stopping) return;
-    if (!confirm('永久清空作品、原始输出、访客结果和统计，并暂停循环？密码和配置将保留。')) return;
+    if (!confirm('永久清空作品、原始输出、访客结果和统计，并暂停循环？配置将保留。')) return;
     busy = true;
     historySequence++;
     updateDatabaseState(); updateHistorySelection();

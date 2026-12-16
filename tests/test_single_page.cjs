@@ -16,7 +16,8 @@ const origin = 'http://pelican.test';
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const errors = [], writes = [], documents = [], privateReads = [], connections = [];
-    let authenticated = false, configured = false, hasFavorite = false;
+    let authenticated = false, configured = false, hasFavorite = false, personalMode = false;
+    const authCalls = [];
     let releaseRead;
     const gate = new Promise(resolve => { releaseRead = resolve; });
     let delay = false;
@@ -41,12 +42,13 @@ const origin = 'http://pelican.test';
         return route.fulfill({contentType:mime[path.extname(file)],body:fs.readFileSync(path.join(web,file))});
       }
       if (req.method()==='POST') writes.push(key);
+      if (key.startsWith('/api/auth/')) authCalls.push(key);
       if (key==='/api/auth/status') return send({configured,authenticated,setup_allowed:true});
       if (key==='/api/auth/setup') { configured=true; return send({configured}); }
       if (key==='/api/auth/login') { authenticated=true;return send({ok:true}); }
       if (key==='/api/auth/logout') { authenticated=false; return send({ok:true}); }
       const item = {...run, favorite:hasFavorite, ...(authenticated ? {account_label:'测试身份'} : {})};
-      if (key==='/api/state') return send({server_time:Date.now()/1000,settings,authenticated,account_sync_required:true,
+      if (key==='/api/state') return send({server_time:Date.now()/1000,settings,authenticated,personal_mode:personalMode,account_sync_required:true,
         page_presence_required:true,page_presence_transport:'stream',groups:[group],task_prompt:settings.task_prompt,
         stats:{total:1,success:1,errors:0,completed:1,rate:100},timeline:[item],queued_nodes:[]});
       if (key==='/api/runs') return send({items:[item],page:1,pages:1,total:1,...(authenticated?{accounts:[]}:{})});
@@ -169,6 +171,27 @@ const origin = 'http://pelican.test';
     await wait('#loop-group-name');
     assert.equal(page.url(),origin+'/');
     assert.equal(await q('#settings-panel').isVisible(),true);
+    personalMode = true;
+    authCalls.length = 0;
+    await page.addInitScript(() => {
+      window.authWasShown = false;
+      new MutationObserver(() => {
+        if (document.querySelector('#login-button:not([hidden]), #gallery-logout:not([hidden]), #auth-dialog[open]')) {
+          window.authWasShown = true;
+        }
+      }).observe(document, {subtree:true, attributes:true, childList:true});
+    });
+    for (const path of ['/', '/admin', '/admin/records']) {
+      await page.goto(origin+path);
+      await wait('#settings-toggle');
+      if (path==='/admin') await wait('#loop-group-name');
+      if (path==='/admin/records') await wait('tbody tr');
+      assert.equal(await q('#login-button').isVisible(),false);
+      assert.equal(await q('#gallery-logout').isVisible(),false);
+      assert.equal(await page.evaluate(()=>window.authWasShown),false);
+      assert.ok(await q('#gallery-start').isDisabled(),'manual account sync is still required');
+    }
+    assert.deepEqual(authCalls,[], 'personal use needs no login request');
     assert.deepEqual(errors,[]);
     console.log('PASS single-page login, draft, settings, records, playback, selection isolation, logout, old bookmarks');
   } finally { await browser.close(); }

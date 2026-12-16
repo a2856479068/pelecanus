@@ -28,7 +28,7 @@
         <span class="connection" id="connection" role="status">连接中</span>
         <div class="tools">
           <button class="button" id="guest-open" data-dialog="guest-dialog" hidden>访客生成</button>
-          <button class="button primary" id="login-button">登录</button>
+          <button class="button primary" id="login-button" hidden>登录</button>
           <button class="button managed" id="gallery-logout" hidden>退出</button>
         </div>
       </div>
@@ -207,11 +207,11 @@
         </div>
         <div class="database-panel">
           <button id="database-reset" class="button delete-art-button" disabled>清空生成数据</button>
-          <p>清空作品、原始输出、访客结果和统计，保留密码与配置。有收藏时不可清空。</p>
+          <p>清空作品、原始输出、访客结果和统计，保留配置。有收藏时不可清空。</p>
           <p id="database-message" class="form-message" role="status"></p>
         </div>
       </details>
-      <footer><span class="managed">退出或关闭最后一个登录页会暂停生成。连续失败 2 次自动暂停。</span><span><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <code>__GIT_COMMIT__</code></span></footer>
+      <footer><span class="managed">关闭最后一个操作页或连续失败 2 次会暂停生成。</span><span><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <code>__GIT_COMMIT__</code></span></footer>
     </main>
     <dialog id="auth-dialog" aria-labelledby="auth-title"><form id="auth-form"><div class="dialog-head"><h2 id="auth-title">登录</h2><button class="icon-button" type="button" aria-label="关闭登录" id="auth-close" data-close>×</button></div><p id="auth-description">请输入管理密码。</p><label for="admin-token">管理密码</label><input id="admin-token" autofocus type="password" autocomplete="current-password" maxlength="256" required><div id="confirm-password-row" hidden><label for="confirm-password">确认密码</label><input id="confirm-password" aria-describedby="auth-error" type="password" autocomplete="new-password" maxlength="256"></div><p id="auth-error" role="status"></p><button class="button primary full" id="auth-submit">登录</button></form></dialog>
     <dialog id="guest-dialog" aria-labelledby="settings-title"><section id="guest-panel" class="panel settings-panel" aria-labelledby="settings-title" hidden><div class="dialog-head"><h2 id="settings-title">访客生成</h2><button type="button" class="icon-button" aria-label="关闭访客生成" data-close>×</button></div><form id="guest-form" autocomplete="off">
