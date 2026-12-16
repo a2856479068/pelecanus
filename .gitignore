@@ -12,6 +12,7 @@
 !/app/
 /app/*
 !/app/server.py
+!/app/run_queries.py
 !/app/codex_runner.py
 !/app/usage_ledger.py
 !/app/local_runtime.py

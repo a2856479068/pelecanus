@@ -27,6 +27,8 @@ import xml.etree.ElementTree as ET
 
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from local_runtime import lock_file
+from run_queries import (LIST_SELECT, account_filter, account_options, gallery_page,
+                         install_run_indexes, live_timeline, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
@@ -68,15 +70,6 @@ def model_combinations(models):
                 seen.add(key)
                 combinations.append({"model": model_id, "effort": effort})
     return combinations
-
-
-def request_status(status):
-    """Expose only request outcomes while normalizing records from older runs."""
-    if status in ("passed", "invalid", "success"):
-        return "success"
-    if status in ("running", "queued", "error", "cancelled"):
-        return status
-    return "error"
 
 
 def mask(value):
@@ -225,24 +218,6 @@ def validate_settings(values, old):
     new["schedule_mode"] = "groups"
     new["next_run"] = old.get("next_run") if new["enabled"] else None
     return new
-
-
-def account_filter(account):
-    if account == "all":
-        return "", []
-    if account == "unknown":
-        return "r.protocol='codex' AND r.account_fingerprint=''", []
-    if account == "api":
-        return "r.protocol!='codex'", []
-    if isinstance(account, str) and re.fullmatch(r"acct-[0-9a-f]{12}", account):
-        return "r.protocol='codex' AND r.account_fingerprint=?", [account]
-    raise ValueError("账号筛选参数无效")
-
-
-def account_options(db):
-    return [dict(value=row[0], label=row[1] or f"账号 {row[0][5:]}", count=row[2]) for row in db.execute(
-        "SELECT account_fingerprint,MAX(account_label),count(*) FROM runs "
-        "WHERE protocol='codex' AND account_fingerprint!='' GROUP BY account_fingerprint ORDER BY MAX(id) DESC")]
 
 
 def node_ready(config):
@@ -713,6 +688,7 @@ class Monitor:
         self.run_cancellations = {}
         self.preparing = None
         self.account_revision = 0
+        self.timeline_epoch = secrets.token_hex(8)
         self.page_clients = {}
         self.page_watch_deadline = None
         with self.db() as db:
@@ -886,6 +862,7 @@ class Monitor:
                     WHERE run_id=NEW.id AND started=NEW.started;
                 END;
             """)
+            install_run_indexes(db)
         os.chmod(self.path, 0o600)
 
     def password_configured(self):
@@ -1808,7 +1785,7 @@ class Monitor:
 
     def runs(self, before=None, include_account=False):
         with self.db() as db:
-            rows = db.execute(RUN_SELECT + " WHERE r.id < ? ORDER BY r.id DESC LIMIT 48", (before or 2**63-1,)).fetchall()
+            rows = db.execute(LIST_SELECT + " WHERE r.id < ? ORDER BY r.id DESC LIMIT 48", (before or 2**63-1,)).fetchall()
         return [self.serialize(row, include_account=include_account) for row in rows]
 
     def history(self, page=1, status="all", account="all", model="all", group="all",
@@ -1847,6 +1824,7 @@ class Monitor:
             args.extend((search.strip().lstrip("#"), search.strip()))
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.db() as db:
+            db.execute("BEGIN")
             if selection_only:
                 where += (" AND " if where else " WHERE ") + "r.status NOT IN ('running','queued') AND r.favorite=0"
                 ids = [row[0] for row in db.execute("SELECT r.id FROM runs r" + where + " ORDER BY r.id DESC", args)]
@@ -1854,15 +1832,15 @@ class Monitor:
             total = db.execute("SELECT count(*) FROM runs r" + where, args).fetchone()[0]
             pages = max(1, math.ceil(total / 20))
             page = min(page, pages)
-            rows = db.execute(RUN_SELECT + where + " ORDER BY r.id DESC LIMIT 20 OFFSET ?", [*args, (page - 1) * 20]).fetchall()
+            rows = db.execute(LIST_SELECT + where + " ORDER BY r.id DESC LIMIT 20 OFFSET ?", [*args, (page - 1) * 20]).fetchall()
             accounts = account_options(db)
             models = [row[0] for row in db.execute("SELECT DISTINCT model FROM runs ORDER BY model")]
             groups = [row[0] for row in db.execute("SELECT DISTINCT group_name FROM runs WHERE group_name!='' ORDER BY group_name")]
         return dict(items=[self.serialize(row, include_account=True) for row in rows], total=total, page=page, pages=pages,
                     accounts=accounts, models=models, groups=groups)
 
-    def stats(self):
-        since = time.time() - 86400
+    def stats(self, now=None):
+        since = (time.time() if now is None else now) - 86400
         with self.db() as db:
             counts = {row["status"]: row["n"] for row in db.execute(
                 "SELECT status,count(*) AS n FROM run_outcomes WHERE started>=? GROUP BY status", (since,))}
@@ -1926,12 +1904,12 @@ class Monitor:
     def cleanup_empty_runs(self):
         """Clear previewless records across all accounts, keeping active work and statistics."""
         where = " WHERE r.status NOT IN ('running','queued')"
-        where += " AND length(COALESCE(i.svg,''))=0 AND length(COALESCE(r.svg,''))=0"
+        where += " AND i.id IS NULL AND COALESCE(r.svg,'')=''"
         with self.lock, self.db() as db:
             # Selection and deletion share the transaction/worker lock, so a
             # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = [row['id'] for row in db.execute(RUN_SELECT + where)
+            ids = [row['id'] for row in db.execute(LIST_SELECT + where)
                    if not self.serialize(row)['has_html']]
             # Small batches avoid SQLite's parameter limit on large galleries.
             for offset in range(0, len(ids), 500):
@@ -2009,8 +1987,10 @@ class Monitor:
                 clauses.append(f"r.{column} = ?")
                 args.append(value)
         if has_svg != "all":
-            clauses.append("length(COALESCE(i.svg, r.svg)) > 0" if has_svg == "yes" else "(i.svg IS NULL AND (r.svg IS NULL OR length(r.svg) = 0))")
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+            # Library rows always contain a nonempty SVG. Check old inline-only runs as a fallback.
+            svg = "(EXISTS (SELECT 1 FROM image_library i WHERE i.run_id=r.id) OR COALESCE(r.svg,'')!='')"
+            clauses.append(svg if has_svg == "yes" else "NOT " + svg)
+        where = " WHERE " + " AND ".join(clauses)
         group_expression = {
             "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
             "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
@@ -2018,16 +1998,16 @@ class Monitor:
             "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
         }.get(group_by)
         with self.db() as db:
+            db.execute("BEGIN")
             if selection_only:
-                selection_where = where + (" AND " if where else " WHERE ") + "r.status NOT IN ('running','queued') AND r.favorite=0"
                 ids = [row[0] for row in db.execute(
-                    "SELECT r.id FROM runs r LEFT JOIN image_library i ON i.run_id=r.id" + selection_where + " ORDER BY r.id DESC", args)]
+                    "SELECT r.id FROM runs r" + where + " AND r.status NOT IN ('running','queued') "
+                    "AND r.favorite=0 ORDER BY r.id DESC", args)]
                 return dict(ids=ids, total=len(ids))
-            total = db.execute("SELECT COUNT(*) FROM runs r LEFT JOIN image_library i ON i.run_id=r.id"+where,args).fetchone()[0]
+            total = db.execute("SELECT COUNT(*) FROM runs r" + where, args).fetchone()[0]
             pages = max(1, math.ceil(total/12))
-            page = min(page,pages)
-            order = f"{group_expression} ASC, r.id DESC" if group_expression else "r.id DESC"
-            rows = db.execute(RUN_SELECT+where+f" ORDER BY {order} LIMIT 12 OFFSET ?",[*args,(page-1)*12]).fetchall()
+            page = min(page, pages)
+            rows = gallery_page(db, where, args, group_expression, page)
             accounts = account_options(db) if include_account else None
         items = [self.serialize(row, include_account=include_account) for row in rows]
         for item in items:
@@ -2045,10 +2025,10 @@ class Monitor:
         if not include_account:
             result.pop("account_fingerprint", None)
             result.pop("account_label", None)
-        library_svg = result.pop("library_svg", "") or ""
-        legacy_svg = result.pop("svg", "") or ""
-        result["has_svg"] = bool(library_svg or legacy_svg)
         result["image_id"] = result.pop("library_image_id", None)
+        library_svg = result.pop("library_svg", result["image_id"])
+        legacy_svg = result.pop("svg", "")
+        result["has_svg"] = bool(library_svg or legacy_svg)
         result.pop("library_content_type", None)
         result.pop("library_created", None)
         result["filename"] = run_filename(result)
@@ -2072,19 +2052,23 @@ class Monitor:
             result.pop("prompt", None)
         return result
 
-    def state(self):
+    def state(self, timeline_tag=None):
         # All scheduling mutations use this same lock. Return one coherent
         # database snapshot, never a client-side guess of the current state.
         with self.lock:
-            return self._state_snapshot()
+            return self._state_snapshot(timeline_tag)
 
-    def _state_snapshot(self):
+    def _state_snapshot(self, timeline_tag):
         now = time.time()
         with self.db() as db:
-            rows = db.execute(RUN_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,)).fetchall()
+            db.execute("BEGIN")
+            if timeline_tag is None:  # Preserve full metadata for existing API clients.
+                rows = db.execute(LIST_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,))
+                timeline = dict(timeline=[self.serialize(r) for r in rows])
+            else:
+                timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
             running = db.execute("SELECT id FROM runs WHERE status='running'").fetchone()
-        results = [self.serialize(r) for r in rows]
-        metrics = self.stats()
+        metrics = self.stats(now)
         settings = self.settings(public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
         with self.lock:
@@ -2101,7 +2085,7 @@ class Monitor:
         return dict(settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
-                    queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), timeline=results, task_prompt=settings["task_prompt"],
+                    queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), task_prompt=settings["task_prompt"], **timeline,
                     stats=dict(total=metrics["total"], success=metrics["success"],
                                completed=metrics["completed"], errors=metrics["failed"],
                                cancelled=metrics["cancelled"], running=metrics["running"], rate=metrics["rate"]))
@@ -2113,7 +2097,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, data, content_type="application/json; charset=utf-8", status=200, svg=False, download_name=None, preview=False, auth_cookie=None, attachment=False):
         if not isinstance(data, bytes):
-            data = json.dumps(with_local_times(data), ensure_ascii=False).encode()
+            data = json.dumps(with_local_times(data), ensure_ascii=False, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -2282,7 +2266,7 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/admin/codex":
                     return self.send(monitor.codex_snapshot())
             if url.path == "/api/state":
-                return self.send(dict(monitor.state(), authenticated=self.authorized()))
+                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline")), authenticated=self.authorized()))
             if url.path == "/api/runs":
                 params = parse.parse_qs(url.query)
                 include_account = self.authorized()
