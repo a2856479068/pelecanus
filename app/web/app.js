@@ -271,20 +271,23 @@ function renderTestingControls() {
   $('gallery-start').hidden = !adminAuthenticated || showStop;
   $('gallery-stop').hidden = !showStop;
   const offline = !PelicanLive.fresh();
-  const needsAccount=state?.account_sync_required && state?.settings.group_requires_codex;
+  const automatic = state?.auto_sync === 'pending';
+  const needsAccount = (automatic || state?.account_sync_required) && state?.settings.group_requires_codex;
   const needsGroup = !state?.settings.group_schedule_version || !state?.settings.group_ready;
   $('gallery-start').disabled = offline || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
   $('gallery-stop').disabled = offline || testingStopping || !state || (!active && !state.stopping);
   $('gallery-once').disabled = offline || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
-  $('gallery-start').title = $('gallery-once').title = needsAccount ? '请先手动同步账号与模型' : '';
-  $('gallery-sync-account').disabled = !accountSyncing && (offline || Boolean(active) || state?.stopping);
-  $('gallery-sync-account').textContent = accountSyncing ? '取消同步' : '同步账号';
+  $('gallery-start').title = $('gallery-once').title = automatic && needsAccount
+    ? '正在同步账号与模型' : needsAccount ? '请先手动同步账号与模型' : '';
+  $('gallery-sync-account').disabled = automatic || (!accountSyncing && (offline || Boolean(active) || state?.stopping));
+  $('gallery-sync-account').textContent = automatic ? '同步中…' : accountSyncing ? '取消同步'
+    : state?.auto_sync === 'failed' ? '重试同步' : '同步账号';
   $('gallery-sync-account').classList.toggle('primary', Boolean(needsAccount && !active));
   $('gallery-stop').classList.toggle('primary', showStop);
   $('gallery-start').classList.toggle('primary', !active && !needsAccount);
   const running = state?.timeline.find(run => run.id === state.running);
   const pause = state?.settings.pause_reason;
-  const reason = pause?.includes('失败') ? pause : needsGroup ? '请先设置循环组' : needsAccount ? '请先同步账号' : '已就绪';
+  const reason = automatic ? '' : pause?.includes('失败') ? pause : needsGroup ? '请先设置循环组' : needsAccount ? '请先同步账号' : '已就绪';
   const status = $('gallery-account-status');
   const feedback = $('gallery-test-state');
   feedback.textContent = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'

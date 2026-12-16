@@ -21,7 +21,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     const config = {protocol:'codex',model:'fixture',effort:'low',has_key:true,schedule_mode:'groups',active_group_id:1,active_group_name:'Fixture',group_ready:true,group_requires_codex:true,group_schedule_version:1,interval_seconds:300,task_prompt:'fixture',timeout_seconds:60,retry_count:0,max_output_tokens:1024,enabled:false,guest_enabled:false,next_run:null,pause_reason:'',measure_usd:true};
     const stats = {total:0,success:0,completed:0,errors:0,cancelled:0,running:0,rate:null};
     let identity='a', savedIdentity='a', accountReads=0, modelReads=0, stateReads=0, preparing=false, accountGate, modelGate, generationGate, stops=0, staleAuthOnce=false;
-    let legacyRun, queued=0;
+    let legacyRun, queued=0, autoPhase=null, snapshots=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://pelican.test') { errors.push('Unexpected external request'); return route.abort(); }
@@ -36,16 +36,21 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
       else if (url.pathname === '/api/admin/settings') data = config;
       else if (url.pathname === '/api/admin/groups') data = groups;
       else if (url.pathname === '/api/admin/nodes' || url.pathname === '/api/guest/results') data = [];
-      else if (url.pathname === '/api/state') { stateReads++; data = {server_time:Date.now()/1000,authenticated:!staleAuthOnce,account_sync_required:!savedIdentity,settings:config,groups,task_prompt:'fixture',timeline:[],stats,running:null,preparing,stopping:false,queued_runs:queued,queued_nodes:queued ? ['A ×2','B ×2'] : []}; staleAuthOnce=false; }
+      else if (url.pathname === '/api/state') { stateReads++; data = {server_time:Date.now()/1000,authenticated:!staleAuthOnce,auto_sync:autoPhase,auto_sync_id:'instance-1',account_sync_required:!savedIdentity || autoPhase==='pending',settings:config,groups,task_prompt:'fixture',timeline:[],stats,running:null,preparing,stopping:false,queued_runs:queued,queued_nodes:queued ? ['A ×2','B ×2'] : []}; staleAuthOnce=false; }
       else if (url.pathname === '/api/admin/codex/account' || url.pathname === '/api/admin/codex/sync') {
         if (url.pathname.endsWith('/sync')) {
           assert.equal(route.request().method(), 'POST');
-          accountReads++;
+          accountReads++; autoPhase=null;
           if (accountGate) await accountGate.promise;
           savedIdentity=identity;
         } else assert.equal(route.request().method(), 'GET');
         data = savedIdentity ? {installed:true,logged_in:true,account_fingerprint:'acct-'+savedIdentity.repeat(12),account_label:'Account '+savedIdentity,message:'已读取账号',checked_at:Date.now()/1000}
           : {logged_in:false,installed:null,error_code:'not_synced',message:'尚未同步账号，请点击同步账号与模型'};
+        if (autoPhase) {
+          snapshots++;
+          Object.assign(data,{identity_source:'auto_sync',models:autoPhase==='ready' ? [{model:'fixture',efforts:['low']}] : []});
+          if (autoPhase==='failed') Object.assign(data,{error_code:'models_unavailable',message:'模型读取失败，请重新同步'});
+        }
       } else if (url.pathname === '/api/admin/codex/models') {
         const manual=route.request().method()==='POST';
         if (manual) modelReads++;
@@ -171,7 +176,34 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.deepEqual([accountReads, modelReads], [beforeEmpty[0]+1, beforeEmpty[1]+1]);
     await page.waitForFunction(()=>!document.querySelector('#gallery-start').disabled);
     assert.equal(config.enabled,false,'syncing the account never starts the schedule');
+    const beforeAuto=[accountReads,modelReads];
+    autoPhase='pending';
+    await page.goto('http://pelican.test/');
+    await page.locator('#gallery-account-status').filter({hasText:'正在同步 Codex'}).waitFor();
+    assert.equal(await page.locator('#gallery-sync-account').isDisabled(),true);
+    assert.equal(await page.locator('#gallery-start').isDisabled(),true);
+    await page.locator('#settings-toggle').click();
+    await page.locator('#loop-group-name').waitFor();
+    assert.equal(snapshots,0);
+    autoPhase='ready';
+    await page.evaluate(()=>PelicanLive.invalidate(false));
+    await page.locator('#gallery-account-status').filter({hasText:/自动同步.*1 个模型/}).waitFor();
+    await page.locator('[data-group-model] option[value="fixture"]').waitFor({state:'attached'});
+    assert.equal(await page.locator('#gallery-start').isEnabled(),true);
+    await page.evaluate(()=>PelicanLive.invalidate(false));
+    await page.waitForTimeout(1250);
+    assert.equal(snapshots,1,'one cached result per tab, no repeated reads on polling');
+    assert.deepEqual([accountReads,modelReads],beforeAuto);
+    autoPhase='failed';
+    await page.evaluate(()=>PelicanLive.invalidate(false));
+    await page.locator('#gallery-account-status').filter({hasText:'模型读取失败'}).waitFor();
+    assert.equal(await page.locator('#gallery-sync-account').innerText(),'重试同步');
+    assert.deepEqual([accountReads,modelReads],beforeAuto);
+    await page.locator('#gallery-sync-account').click();
+    await page.locator('#gallery-account-status').filter({hasText:/手动同步.*1 个模型/}).waitFor();
+    assert.deepEqual([accountReads,modelReads],[beforeAuto[0]+1,beforeAuto[1]+1]);
+    assert.equal(config.enabled,false);
     assert.deepEqual(errors,[]);
-    console.log('PASS: account shown before models, cancel/retry, late response isolation, timeout recovery, no account polling or auth-resync reads, live sync, preflight stop with open and closed settings, separate records/account refresh.');
+    console.log('PASS: startup sync, stored catalog, failure recovery, account shown before models, cancel/retry, late response isolation, timeout recovery, no account polling or auth-resync reads, live sync, preflight stop with open and closed settings, separate records/account refresh.');
   } finally { releases.forEach(item => item.release()); await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

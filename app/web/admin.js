@@ -2,6 +2,7 @@ let config, loopGroups = [], editingGroupId = null, groupBusy = false;
 let codexModels = [], codexCombinations = [], codexFingerprint = '', catalogLoaded = false;
 let settingsLoading = false, formDirty = false, saving = false, sessionVersion = 0, draftVersion = 0;
 let entry = location.hash.slice(1);
+let observedAutoSync = '';
 let setup = false, signingIn = false;
 const effortOrder = ['none','minimal','low','medium','high','xhigh','max','ultra'];
 const effortLabels = {none:'none · 无',minimal:'minimal · 极低',low:'low · 低',medium:'medium · 中',high:'high · 高',xhigh:'xhigh · 极高',max:'max · 最大',ultra:'ultra · 超高'};
@@ -82,6 +83,7 @@ window.addEventListener('hashchange', () => { entry = location.hash.slice(1); op
 
 function clearWorkspace() {
   sessionVersion++;
+  observedAutoSync = '';
   accountSyncController?.abort();
   catalogLoaded = settingsLoading = formDirty = groupDirty = false;
   codexModels = []; codexCombinations = []; loopGroups = []; codexFingerprint = '';
@@ -127,7 +129,7 @@ function normalizeCombinations(combinations, models) {
   return explicit ? unique : derivedCombinations(models);
 }
 async function refreshCodex(manual = false) {
-  if (!adminAuthenticated || (!manual && catalogLoaded)) return;
+  if (!adminAuthenticated || state?.auto_sync === 'pending' || (!manual && catalogLoaded)) return;
   if (accountSyncing) { if (manual) accountSyncController.abort(); return; }
   const controller = new AbortController();
   accountSyncController = controller;
@@ -146,17 +148,21 @@ async function refreshCodex(manual = false) {
       codexFingerprint = '';
       applyCodexModels([]);
       status.textContent = result.error_code === 'not_synced' ? '尚未同步账号' : result.message || '请先登录 Codex';
+      status.classList.toggle('error', result.error_code !== 'not_synced');
       catalogLoaded = true;
       return;
     }
     if (codexFingerprint !== result.account_fingerprint) applyCodexModels([]);
     codexFingerprint = result.account_fingerprint;
-    const checked = result.checked_at ? ' · ' + PelicanLive.date(result.checked_at, true) + ' 手动同步' : '';
+    const automatic = result.identity_source === 'auto_sync';
+    const source = automatic ? '自动同步' : '手动同步';
+    const checked = result.checked_at ? ' · ' + PelicanLive.date(result.checked_at, !automatic) + ' ' + source : '';
     summary = (result.account_label || codexFingerprint) + checked;
     status.textContent = summary + ' · 正在同步模型…';
     const query = new URLSearchParams({account:codexFingerprint});
-    const catalog = await api(manual ? '/api/admin/codex/models' : '/api/admin/codex/models?' + query,
-      manual ? {account:codexFingerprint} : undefined, {signal:controller.signal, timeoutMs:35000});
+    const catalog = !manual && Array.isArray(result.models) ? result
+      : await api(manual ? '/api/admin/codex/models' : '/api/admin/codex/models?' + query,
+                  manual ? {account:codexFingerprint} : undefined, {signal:controller.signal, timeoutMs:35000});
     controller.signal.throwIfAborted();
     if (catalog.account_fingerprint !== codexFingerprint) {
       summary = ''; codexFingerprint = '';
@@ -165,7 +171,12 @@ async function refreshCodex(manual = false) {
     const models = Array.isArray(catalog.models) ? catalog.models.filter(m => m && typeof m.model === 'string' && m.model) : [];
     applyCodexModels(models, catalog.combinations);
     catalogLoaded = true;
-    status.textContent = summary + ' · ' + models.length + ' 个模型';
+    if (!models.length) {
+      status.textContent = summary + ' · ' + (result.error_code ? result.message : '未读到可用模型，请重新同步');
+      status.classList.add('error');
+    } else {
+      status.textContent = summary + ' · ' + models.length + ' 个模型';
+    }
   } catch (error) {
     if (!adminAuthenticated || version !== sessionVersion) return;
     if (!summary || error.code === 'account_changed') { codexFingerprint = ''; summary = ''; }
@@ -238,6 +249,19 @@ $('close-settings').onclick = () => { toggleSettings(false); $('settings-toggle'
 
 function updateSettings(value) {
   if (!adminAuthenticated) return;
+  const autoKey = value.auto_sync ? value.auto_sync_id + ':' + value.auto_sync : '';
+  if (autoKey !== observedAutoSync && !accountSyncing) {
+    observedAutoSync = autoKey;
+    catalogLoaded = false;
+    if (value.auto_sync === 'pending') {
+      codexFingerprint = '';
+      applyCodexModels([]);
+      $('gallery-account-status').classList.remove('error');
+      $('gallery-account-status').textContent = '正在同步 Codex 账号和模型…';
+    } else if (value.auto_sync) {
+      void refreshCodex();
+    }
+  }
   if (value.account_sync_required && codexFingerprint && !accountSyncing) {
     codexFingerprint = ''; catalogLoaded = false;
     applyCodexModels([]);

@@ -930,7 +930,8 @@ class Monitor:
         with self.lock:
             self.stop_testing(reason)
             with self.db() as db:
-                self._invalidate_account(db, reason + '；请手动同步账号后再开始')
+                hint = '重新打开后会自动同步' if self.account_sync.readers else '请手动同步账号后再开始'
+                self._invalidate_account(db, reason + '，' + hint)
             self.page_watch_deadline = None
 
     def shutdown(self):
@@ -997,7 +998,7 @@ class Monitor:
             if self.page_watch_deadline is not None and time.monotonic() >= self.page_watch_deadline:
                 latest = max(self.page_clients.values(), key=lambda value:value['expires'], default={})
                 reason = ('最后一个操作页面已关闭，生成已暂停' if latest.get('leaving') else
-                          '鹈鹕页面连接已中断超过 3 分钟，生成已暂停；请重新连接并手动同步账号')
+                          '鹈鹕页面连接已中断超过 3 分钟，生成已暂停')
                 self.pause_for_exit(reason)
 
     def _require_schedule_account(self, config):
