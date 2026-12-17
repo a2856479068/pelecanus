@@ -60,7 +60,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
       if (match) {
         const group=groups.find(g=>g.id===Number(match[1]));
         assert.ok(group);
-        if (config.enabled || running || preparing || stopping) return reply({error:'请先暂停生成，等待当前任务结束'},400);
+        if (match[2] && (config.enabled || running || preparing || stopping)) return reply({error:'请先暂停生成，等待当前任务结束'},400);
         if (match[2]) { applyGroup(group); return reply(config); }
         const data=req.postDataJSON();
         Object.assign(group,{name:data.name,interval_seconds:data.interval_seconds,enabled:data.enabled,members:data.pairs});
@@ -139,6 +139,13 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await gallery.locator('#gallery-start').click();
     await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').disabled);
     assert.equal(await gallery.locator('#gallery-current-group').isDisabled(),true);
+    await admin.locator('[data-edit-group="2"]').click();
+    await admin.locator('[data-group-repeat]').last().fill('2');
+    await admin.locator('#save-loop-group').click();
+    await admin.locator('#group-result').filter({hasText:'已保存'}).waitFor();
+    assert.equal(groups[1].members[1].repeat_count,2);
+    assert.equal(config.active_group_id,1);
+    assert.equal(config.enabled,true);
     await gallery.locator('#gallery-stop').click();
     await gallery.locator('#gallery-test-state').filter({hasText:'正在暂停'}).waitFor();
     assert.equal(await gallery.locator('#gallery-current-group').isDisabled(),true);

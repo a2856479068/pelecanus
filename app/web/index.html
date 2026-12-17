@@ -115,7 +115,7 @@
                   <div class="group-basics"><div><label for="loop-group-name">组名称</label><input id="loop-group-name" maxlength="60" required placeholder="组名称"></div><div class="interval-field"><label for="loop-group-interval">生成间隔</label><div><input id="loop-group-interval" type="number" min="1" max="86400" step="1" value="1800" required aria-describedby="group-interval-help"><span>秒</span></div></div></div>
                   <p id="group-interval-help" class="field-note">每张完成后计时。</p>
                   <section class="group-models" aria-labelledby="group-models-title"><div class="group-models-heading"><div><h4 id="group-models-title">模型顺序</h4></div><button class="button secondary" type="button" id="add-group-pair">＋ 添加模型</button></div><div id="group-pair-list" aria-label="模型与思考强度组合"></div></section>
-                  <div class="group-savebar"><p id="group-selection-summary" class="field-note" role="status"></p><button class="button primary" type="submit" id="save-loop-group">保存循环组</button></div>
+                  <div class="group-savebar"><p id="group-selection-summary" class="field-note" role="status"></p><button class="button" type="button" id="reload-group" hidden>重新载入</button><button class="button primary" type="submit" id="save-loop-group">保存循环组</button></div>
                   <p id="group-result" class="form-message" role="status" aria-live="polite"></p>
                 </form>
               </div>

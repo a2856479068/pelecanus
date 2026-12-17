@@ -45,10 +45,19 @@
   display:grid;grid-template-columns:25px minmax(0,1fr) 160px 90px 52px;
   align-items:end;gap:10px;background:#f5f8f6;padding:14px;border-radius:10px;
 }
+.pair-state {display:inline-block;margin-left:4px;font-size:12px;color:var(--green)}
+.group-pair-row.pair-locked {background:var(--bg)}
+.pair-locked .pair-state {color:var(--muted)}
+.group-pair-row.pair-current {background:var(--mint)}
+.pair-current .pair-state {color:var(--green);font-weight:650}
+.pair-locked :disabled {opacity:1;color:var(--muted);background:transparent;border-color:var(--line)}
+#group-selection-summary.error {color:var(--red)}
+#reload-group:not([hidden]) + #save-loop-group {display:none}
 .group-pair-row label {min-width:0;font-size:13px}
 .group-pair-row select,.group-pair-row input {font-size:14px}
 .group-pair-number {color:var(--muted);font:13px/40px var(--mono)}
 .group-pair-row .button {border:0;padding:0;background:transparent;color:var(--red)}
+.group-pair-row .button:disabled {color:var(--muted);opacity:.6}
 .pair-warning:not(:empty) {grid-column:2/-1;margin:0}
 .group-savebar {border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
 .group-savebar .field-note {font-size:13px;color:var(--ink)}

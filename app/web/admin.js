@@ -2,7 +2,7 @@ let config, loopGroups = [], editingGroupId = null, groupBusy = false;
 let codexModels = [], codexCombinations = [], codexFingerprint = '', catalogLoaded = false;
 let settingsLoading = false, formDirty = false, saving = false, sessionVersion = 0, draftVersion = 0;
 let entry = location.hash.slice(1);
-let observedAutoSync = '';
+let observedAutoSync = '', groupEditKey = '';
 let setup = false, signingIn = false;
 const effortOrder = ['none','minimal','low','medium','high','xhigh','max','ultra'];
 const effortLabels = {none:'none · 无',minimal:'minimal · 极低',low:'low · 低',medium:'medium · 中',high:'high · 高',xhigh:'xhigh · 极高',max:'max · 最大',ultra:'ultra · 超高'};
@@ -87,7 +87,8 @@ function clearWorkspace() {
   accountSyncController?.abort();
   catalogLoaded = settingsLoading = formDirty = groupDirty = false;
   codexModels = []; codexCombinations = []; loopGroups = []; codexFingerprint = '';
-  config = null;
+  config = editingGroup = editingGroupId = null;
+  groupEditKey = '';
   $('admin-content').hidden = true;
   PelicanPrompts.clear();
   $('request-form').reset();
@@ -273,7 +274,11 @@ function updateSettings(value) {
   const changed = value.settings.active_group_id !== config.active_group_id;
   const versionChanged = config.group_schedule_version !== value.settings.group_schedule_version;
   Object.assign(config, value.settings);
-  if (versionChanged) updateGroupSummary();
+  const progressKey = JSON.stringify(value.group_edit || null);
+  if (versionChanged || progressKey !== groupEditKey) {
+    groupEditKey = progressKey;
+    markEditingGroup();
+  }
   if (value.groups && (changed || JSON.stringify(value.groups) !== JSON.stringify(loopGroups))) {
     loopGroups = value.groups;
     renderGroups();
@@ -320,20 +325,22 @@ async function groupAction(fn) {
   finally { groupBusy = false; if (version === sessionVersion) { renderGroups(); updateGroupSummary(); } }
 }
 $('new-loop-group').addEventListener('click', () => { chooseEditor(); });
-$('add-group-pair').addEventListener('click', () => { if (!groupBusy) { addGroupPair(); groupDirty = true; } });
+$('add-group-pair').addEventListener('click', () => { if (!groupBusy) { addGroupPair(); markGroupDirty(); } });
 $('loop-group-form').addEventListener('submit', event => {
   event.preventDefault();
   if ($('save-loop-group').disabled || !$('loop-group-form').reportValidity()) return;
   groupAction(async version => {
+    const live = editingPolicy();
     const saved = await api(editingGroupId === null ? '/api/admin/groups' : `/api/admin/groups/${editingGroupId}`, {
-      name:$('loop-group-name').value.trim(), enabled:$('loop-group-enabled').checked, pairs:groupPairs(), interval_seconds:Number($('loop-group-interval').value)
+      revision:editingGroup?.revision, name:$('loop-group-name').value.trim(), enabled:$('loop-group-enabled').checked, pairs:groupPairs(), interval_seconds:Number($('loop-group-interval').value)
     });
     if (version !== sessionVersion) return;
     const groups = await api('/api/admin/groups');
     if (version !== sessionVersion) return;
     loopGroups = groups;
     editGroup(saved);
-    $('group-result').textContent = `${saved.name} 已保存 · 间隔 ${PelicanLive.interval(saved.interval_seconds)}`;
+    $('group-result').textContent = live ? '待执行项已保存，当前任务不受影响。'
+      : `${saved.name} 已保存 · 间隔 ${PelicanLive.interval(saved.interval_seconds)}`;
   });
 });
 $('loop-group-list').addEventListener('click', event => {
