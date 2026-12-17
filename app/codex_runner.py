@@ -381,7 +381,7 @@ def call_codex(config, prompt):
                         continue
             except subprocess.TimeoutExpired:
                 stopped = stop_generation(process)
-                hint = ('已停止本次请求。可在“设置 → 提示词与参数 → 请求参数与访客权限”增加请求超时，或降低思考强度'
+                hint = ('已停止本次请求。可在“设置 → 请求与访客”中增加请求超时，或降低思考强度'
                         if stopped else '无法确认本机 Codex 进程已退出，请检查进程后再试')
                 raise ValueError(
                     f'Codex 生成超时：{config["model"]} / {config["effort"]} '

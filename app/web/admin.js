@@ -34,6 +34,7 @@ $('login-button').onclick = () => requestLogin();
 $('auth-dialog').oncancel = event => { if (signingIn) event.preventDefault(); };
 $('auth-dialog').onclose = () => {
   $('auth-form').reset();
+  if (!adminAuthenticated && !$('login-button').hidden) $('login-button').focus({preventScroll:true});
   if (!adminAuthenticated) entry = '';
 };
 $('auth-form').onsubmit = async event => {
@@ -91,6 +92,8 @@ function clearWorkspace() {
   config = editingGroup = editingGroupId = null;
   groupEditKey = '';
   $('admin-content').hidden = true;
+  PelicanUI.closeFilters();
+  if ($('confirm-action').open) $('confirm-action').close('cancel');
   PelicanPrompts.clear();
   $('request-form').reset();
   setSettingsMode('group-options');
@@ -265,6 +268,7 @@ function renderDrawerStatus() {
   const stop = $('gallery-stop');
   const run = state?.timeline.find(item => item.id === state.running);
   const label = $('gallery-test-state').textContent || (state?.settings.enabled ? '等待下一轮' : '已暂停');
+  if (stop.hidden && !state?.stopping) $('drawer-error').textContent = '';
   $('drawer-run').hidden = stop.hidden && !label.includes('失败') && PelicanLive.fresh();
   $('drawer-stop').hidden = stop.hidden;
   $('drawer-stop').disabled = stop.disabled;
@@ -276,6 +280,7 @@ $('drawer-stop').onclick = () => { if (!$('gallery-stop').disabled) void control
 let loadSettingsController, backdropPressed = false;
 function closeSettings() {
   loadSettingsController?.abort();
+  $('admin-content').setAttribute('aria-busy','false');
   loadSettingsController = null;
   settingsLoading = false;
   closeGroupCatalog();
@@ -313,6 +318,7 @@ async function toggleSettings(open) {
   if (!adminAuthenticated) return;
   if (!settingsPanel.open) {
     $('account-details').open = false;
+    PelicanUI.closeFilters();
     settingsPanel.showModal();
     $('settings-toggle').setAttribute('aria-expanded','true');
     $('close-settings').focus({preventScroll:true});

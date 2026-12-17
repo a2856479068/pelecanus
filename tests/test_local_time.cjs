@@ -78,11 +78,13 @@ function responseWithTimes(value) {
       assert.match(await page.locator('#timeline button').last().getAttribute('title'),new RegExp(hostLabel(bucket).slice(5,16)));
       await page.locator('#settings-toggle').click();
       await page.waitForFunction(()=>document.querySelector('#gallery-account-status').textContent.includes('手动同步'));
-      assert.match(await page.locator('#gallery-account-status').innerText(),new RegExp(hostLabel(started)));
       await page.locator('#close-settings').click();
+      await page.locator('#account-details summary').click();
+      assert.match(await page.locator('#gallery-account-status').innerText(),new RegExp(hostLabel(started)));
       await page.locator('#show-history').click();
       await page.locator('#admin-run-history time').waitFor();
       assert.equal(await page.locator('#admin-run-history time').innerText(),expected);
+      await page.locator('#account-details summary').click();
       assert.match(await page.locator('#gallery-account-status').innerText(),new RegExp(hostLabel(started)));
       assert.equal(page.url(),'http://pelican.test/');
       assert.deepEqual(errors,[]);

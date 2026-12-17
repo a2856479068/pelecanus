@@ -70,7 +70,7 @@ window.PelicanRecords = (() => {
     const signature = JSON.stringify([runHistory, codexFingerprint]);
     if ($('admin-run-history').dataset.signature !== signature) {
       $('admin-run-history').dataset.signature = signature;
-      $('admin-run-history').innerHTML = runHistory.length ? `<table class="records-table"><thead><tr><th scope="col">记录</th><th scope="col">账号</th><th scope="col">模型 / 强度</th><th scope="col">来源 / 循环组</th><th scope="col">结果</th><th scope="col">操作</th></tr></thead><tbody>${runHistory.map(run => {
+      $('admin-run-history').innerHTML = runHistory.length ? `<table class="records-table"><thead><tr><th scope="col">记录</th><th scope="col">账号</th><th scope="col">模型 / 强度</th><th scope="col">循环组 / 提示词</th><th scope="col">结果</th><th scope="col">操作</th></tr></thead><tbody>${runHistory.map(run => {
         const account = run.protocol !== 'codex' ? 'API 节点' : run.account_label || '账号未记录';
         const current = run.account_fingerprint && run.account_fingerprint === codexFingerprint;
         const inProgress = ['running','queued'].includes(run.status);
@@ -90,18 +90,18 @@ window.PelicanRecords = (() => {
         </details>`;
         return `<tr>
           <td class="record-id"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td>
-          <td class="record-owner">${identity}${current ? '<small>已同步账号</small>' : ''}</td>
-          <td class="record-model"><b>${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
-          <td class="record-source">${group}<small>提示词 · ${prompt}</small><small>${source} · ${escapeHTML(run.node_name || '历史节点')}</small></td>
+          <td class="record-owner"><span title="${identity}">${identity}</span>${current ? '<small>已同步账号</small>' : ''}</td>
+          <td class="record-model"><b title="${escapeHTML(run.model)}">${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
+          <td class="record-source"><span title="${group}">${group}</span><small title="${prompt}">${prompt}</small></td>
           <td class="record-result"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span>
             <small data-history-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>
             ${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}
           </td>
           <td class="record-tools"><div class="record-actions">
-            <button class="button" data-history-detail="${run.id}">查看</button>
+            <button class="button" data-history-detail="${run.id}">${run.has_html || run.has_svg ? '查看作品' : '查看记录'}</button>
             ${run.status === 'error' ? `<button class="button" data-retry="${run.id}" title="将发起一次新请求">重试</button>` : ''}
             ${favorite}${actions}
-            <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">详情</button>
+            <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">展开信息</button>
           </div>
           <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>提示词 · ${prompt}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
         </tr>`;
@@ -132,8 +132,10 @@ window.PelicanRecords = (() => {
     }
   }
   async function deleteHistory(ids) {
-    if (busy || !ids.length || !confirm(`确认删除 ${ids.length} 项作品及对应记录？此操作会同时移除画廊中的作品。`)) return;
     const account = $('history-account').value;
+    if (busy || !ids.length || !await PelicanUI.confirmAction('删除所选记录？',
+      `将永久移除选中的 ${ids.length} 条记录及其画廊作品，无法撤销。`, '确认删除')) return;
+    if (account !== $('history-account').value) return;
     await action(async () => {
       let deleted = 0;
       try {
@@ -198,7 +200,9 @@ window.PelicanRecords = (() => {
   $('history-delete').addEventListener('click', () => deleteHistory([...selectedHistory]));
   $('database-reset').addEventListener('click', async () => {
     if (busy || testingState?.running || testingState?.preparing || testingState?.stopping) return;
-    if (!confirm('永久清空作品、原始输出、访客结果和统计，并暂停循环？配置将保留。')) return;
+    if (!await PelicanUI.confirmAction('清空所有生成数据？',
+      '永久清空所有账号的作品、原始输出、访客结果和统计，并暂停循环。保留配置与用量账本。', '确认清空')) return;
+    if (busy || testingState?.running || testingState?.preparing || testingState?.stopping) return;
     busy = true;
     historySequence++;
     updateDatabaseState(); updateHistorySelection();
@@ -209,6 +213,7 @@ window.PelicanRecords = (() => {
       selectedHistory.clear(); selectedRuns.clear(); historyPage = 1;
       await refresh(1);
       $('history-search').value = '';
+      $('history-prompt').value = '';
       for (const id of ['history-status','history-account','history-model','history-group','history-period','history-favorite']) $(id).value = 'all';
       await refreshRuns(1);
       historyMessage('生成记录与统计已初始化。');

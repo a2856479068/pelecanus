@@ -5,6 +5,7 @@ function selectSlot(index, focus = false) {
   const selected = Math.max(0, Math.min(index, buttons.length - 1));
   Array.from(buttons).forEach((button, i) => button.tabIndex = i === selected ? 0 : -1);
   $('slot-picker').value = String(selected);
+  $('slot-picker').title = buttons[selected].title;
   $('slot-prev').disabled = selected === 0;
   $('slot-next').disabled = $('slot-latest').disabled = selected === buttons.length - 1;
   if (focus) buttons[selected].focus();
@@ -46,7 +47,10 @@ function renderTimeline() {
     button.setAttribute('aria-label', button.title + '，查看详情');
     button.dataset.slot = i;
     button.dataset.start = start;
-    options.unshift(new Option(button.title, i));
+    const clock = date(start).split(' ').pop();
+    const option = new Option(clock + ' · ' + button.title.split(' ')[0] + ' · ' + group.length + ' 次', i);
+    option.title = button.title;
+    options.unshift(option);
     button.addEventListener('click', () => { selectSlot(i); showSlot(start, group); });
     fragments.append(button);
   }
@@ -90,8 +94,8 @@ function renderGallery() {
     const preview = r.has_html
       ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
       : r.has_svg
-      ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的鹈鹕骑行 SVG" loading="lazy">`
-      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '生成中' : r.status === 'queued' ? '等待生成' : '无预览'}</span>`;
+      ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的 SVG" loading="lazy">`
+      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '生成中' : r.status === 'queued' ? '等待生成' : r.status === 'error' ? '生成失败' : '暂无画面'}</span>`;
     const downloads = svgDownload(r);
     const more = adminAuthenticated ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 更多操作">•••</summary>
       <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏' : '删除作品'}</button></div></details>` : '';
@@ -102,8 +106,8 @@ function renderGallery() {
         <div class="card-top"><span>#${r.id}</span><time>${date(r.started)}</time>${badge(r.status)}</div>
         <h3 title="${escapeHTML(r.model)}">${escapeHTML(r.model)}</h3>
         <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
-        ${r.status === 'error' && r.error ? `<p class="card-error">${escapeHTML(r.error)}</p>` : ''}
-        ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}</p>` : ''}
+        ${r.status === 'error' && r.error ? `<p class="card-error" title="${escapeHTML(r.error)}">${escapeHTML(r.error)}</p>` : ''}
+        ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}${r.prompt_name ? ' · ' + escapeHTML(r.prompt_name) : ''}</p>` : ''}
         <div class="card-actions">${favoriteButton(r)}
           ${downloads ? `<details class="dropdown"><summary class="button">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
           ${more}

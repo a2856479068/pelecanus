@@ -160,6 +160,7 @@ async function askDelete(ids, account = 'all') {
     deleteBusy = false;
     renderDeleteDialog();
     if (!$('delete-auth-dialog').open) $('delete-auth-dialog').showModal();
+    $('delete-auth-cancel').focus({preventScroll:true});
   } catch (error) { operationMessage(error.message, true); }
   finally { deleteBusy = false; updateSelectionControls(); }
 }
@@ -296,10 +297,14 @@ function renderTestingControls() {
   if ($('account-brief').textContent !== brief) $('account-brief').textContent = brief;
   $('account-details').classList.toggle('error', accountError);
   if (!adminAuthenticated) $('account-details').open = false;
-  feedback.textContent = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'
+  const statusText = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'
     : state.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}`
     : state.settings.enabled ? '等待下一轮' : reason;
-  feedback.classList.toggle('error', Boolean(!active && pause?.includes('失败')));
+  feedback.textContent = statusText;
+  const failed = Boolean(!active && pause?.includes('失败'));
+  feedback.classList.toggle('error', failed);
+  const announcement = failed || offline ? statusText : running ? '正在生成 #' + running.id : statusText;
+  if ($('run-announcement').textContent !== announcement) $('run-announcement').textContent = announcement;
   const select = $('gallery-current-group'), groups = state?.groups || [];
   const signature = JSON.stringify(groups);
   if (select.dataset.signature !== signature) {
@@ -322,7 +327,9 @@ function renderTestingControls() {
 
 $('cleanup-empty-runs').addEventListener('click', async () => {
   if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
-  if (!confirm('将清理所有账号中没有画面的记录，包括已收藏的空记录，且不受当前筛选限制。确认清理？')) return;
+  if (!await PelicanUI.confirmAction('清理无画面记录？',
+    '将清理所有账号中没有画面的记录，包括已收藏的空记录。不受当前筛选限制，统计保持不变。', '确认清理')) return;
+  if (deleteBusy || selectionBusy || favoriteBusy.size) return;
   // Cleanup spans all accounts and filters; eligibility is rechecked atomically.
   deleteBusy = true;
   updateSelectionControls();
@@ -344,7 +351,7 @@ $('cleanup-empty-runs').addEventListener('click', async () => {
     operationMessage(error.message, true);
   } finally {
     deleteBusy = false;
-    $('cleanup-empty-runs').textContent = '清理无画面记录';
+    $('cleanup-empty-runs').textContent = '清理空记录';
     updateSelectionControls();
   }
 });
@@ -445,13 +452,14 @@ async function showDetail(id) {
   const sequence = ++detailSequence;
   $('detail-body').dataset.runId = String(id);
   $('detail-title').textContent = '读取生成结果…';
+  $('detail-dialog').scrollTop = 0;
   $('detail-body').replaceChildren();
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
   try {
     const r = await api(`/api/runs/${id}`);
     if (sequence !== detailSequence) return;
     $('detail-title').textContent = `作品 #${r.id} · ${date(r.started)}`;
-    $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的鹈鹕骑行 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>提示词：${escapeHTML(r.prompt_name || '历史提示词')}</span><span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" ${adminAuthenticated ? '' : 'hidden'} type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div><details><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
+    $('detail-body').innerHTML = `${r.has_html ? `<div class="html-preview detail-html"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" title="模型生成的 HTML 动画"></iframe></div>` : r.has_svg ? '<img class="detail-image" id="detail-image" alt="模型生成的 SVG 动画">' : ''}<div class="detail-meta">${badge(r.status)}<span>提示词：${escapeHTML(r.prompt_name || '历史提示词')}</span><span>${r.group_name ? '循环组：' : '历史配置：'}${escapeHTML(r.group_name || r.node_name || '历史记录')}</span><span>${escapeHTML(r.model)} / ${escapeHTML(r.effort)}</span><span>${r.protocol === 'codex' ? '本机 Codex' : r.protocol === 'responses' ? 'Responses' : 'Chat Completions'}</span>${adminAuthenticated ? `<span>${escapeHTML(r.account_label || (r.protocol === 'codex' ? '账号未记录' : 'API 节点'))}</span>` : ''}<span data-live-duration="${r.id}">${formatDuration(r)}</span><span>${r.source === 'manual' ? '手动生成' : r.source === 'retry' ? '失败重试' : '定时生成'} #${r.id}</span></div>${r.error ? `<p class="detail-error">${escapeHTML(r.error)}</p>` : ''}<div class="detail-actions">${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" target="_blank" rel="noopener">打开原尺寸 HTML ↗</a>` : ''}${r.has_html ? `<a class="button secondary" href="/api/runs/${r.id}/html" download="${escapeHTML((r.filename || 'pelican.svg').replace(/\.svg$/, '.html'))}">下载 HTML ↓</a>` : ''}${svgDownload(r)}${favoriteButton(r)}<button class="button delete-run" id="delete-detail" ${adminAuthenticated ? '' : 'hidden'} type="button" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏 · 不可删除' : '删除作品和记录'}</button></div><details><summary>原始输出</summary><pre>${escapeHTML(r.output || '请求尚未返回内容')}</pre></details><details><summary>本轮实际提示词</summary><pre>${escapeHTML(r.prompt || '')}</pre></details><details><summary>请求信息与用量</summary><pre>${escapeHTML(JSON.stringify({api:r.base_url,requested_model:r.model,returned_model:r.returned_model,effort:r.effort,protocol:r.protocol,usage:r.usage},null,2))}</pre></details>${r.has_svg ? '<p class="field-note">下载的 SVG 如含脚本动画，请用浏览器单独打开；作为普通图片预览时可能不播放动画。</p>' : ''}`;
     $('delete-detail').addEventListener('click', () => askDelete(id));
     if ($('detail-image')) $('detail-image').src = `/api/runs/${id}/svg`;
     $('detail-body').querySelector('[data-favorite-run]')?.addEventListener('click', () => toggleFavorite(id, !r.favorite));
@@ -528,6 +536,7 @@ async function refreshGuestResults() {
 }
 
 privacy.bind(document);
+$('guest-dialog').addEventListener('close', () => privacy.clear($('api-key')));
 let guestSignature = "", guestPending = false;
 $('guest-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -541,9 +550,11 @@ $('guest-form').addEventListener('submit', async event => {
     void refreshGuestResults();
     if (['queued','running'].includes(result.status)) void followGuest(result);
     message(`生成任务 #${result.id} 已提交`);
+    if ($('guest-dialog').open) $('form-message').scrollIntoView({block:'nearest'});
   } catch (error) { message(error.message, true); }
   finally {
     values.base_url = ''; values.api_key = '';
+    privacy.clear($('api-key'));
     guestBusy = false;
     $('run').disabled = state?.settings.guest_enabled === false;
     $('run').textContent = state?.settings.guest_enabled === false ? '访客生成暂未开放' : '生成一次';

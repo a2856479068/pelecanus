@@ -1,6 +1,31 @@
 const $ = id => document.getElementById(id);
 
 window.PelicanUI = (() => {
+  const floatingFilter = () => document.querySelector('dialog.filter-options[open]:not(:modal)');
+  const opener = panel => document.querySelector('[aria-controls="' + panel.id + '"]');
+  function placeFilter(panel) {
+    const rect = opener(panel).getBoundingClientRect();
+    const {width,height} = panel.getBoundingClientRect();
+    const left = Math.min(document.documentElement.clientWidth - width - 16, rect.right - width);
+    const top = rect.bottom + height + 12 <= innerHeight ? rect.bottom + 8 : rect.top - height - 8;
+    panel.style.left = Math.max(12, left) + 'px';
+    panel.style.top = Math.max(12, Math.min(top, innerHeight - height - 12)) + 'px';
+  }
+  function closeFilters() {
+    document.querySelector('dialog.filter-options[open]')?.close();
+  }
+  window.addEventListener('resize', () => {
+    const panel = floatingFilter();
+    if (panel) placeFilter(panel);
+  });
+  window.addEventListener('scroll', () => {
+    const panel = floatingFilter();
+    if (panel) {
+      const rect = opener(panel).getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight) panel.close();
+      else placeFilter(panel);
+    }
+  }, {passive:true});
   const closeMenu = menu => {
     menu.open = false;
     if (menu.contains(document.activeElement)) menu.querySelector('summary').focus();
@@ -16,19 +41,27 @@ window.PelicanUI = (() => {
       items.style.bottom = 'auto';
     }
   }, true);
+  document.addEventListener('pointerdown', event => {
+    const panel = floatingFilter();
+    if (panel && !panel.contains(event.target) && !opener(panel).contains(event.target)) panel.close();
+  },true);
   document.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!event.target.closest('#account-details')) $('account-details').open = false;
     if (button?.matches('[data-dialog]')) $(button.dataset.dialog).showModal();
-    if (button?.matches('[data-close]')) button.closest('dialog').close();
+    if (button?.matches('[data-close],[data-dismiss-filter]')) button.closest('dialog').close();
     if (button?.matches('button[aria-controls]') && button.id !== 'settings-toggle' && button.getAttribute('role') !== 'tab') {
       const expanded = button.getAttribute('aria-expanded') !== 'true';
       button.setAttribute('aria-expanded', String(expanded));
+      if (button.classList.contains('record-expand')) button.textContent = expanded ? '收起信息' : '展开信息';
       const target = $(button.getAttribute('aria-controls'));
       if (target.matches('dialog.filter-options')) {
         if (!expanded) target.close();
         else if (matchMedia('(max-width:800px)').matches) target.showModal();
-        else target.show();
+        else {
+          target.show();
+          placeFilter(target);
+        }
       } else {
         target.hidden = !expanded;
         if (expanded && target.id === 'group-catalog') $('group-search').focus({preventScroll:true});
@@ -39,7 +72,14 @@ window.PelicanUI = (() => {
     });
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (event.key !== 'Escape' || document.querySelector('dialog:modal')) return;
+    const filter = floatingFilter();
+    if (filter) {
+      event.preventDefault();
+      filter.close();
+      opener(filter).focus({preventScroll:true});
+      return;
+    }
     if ($('account-details').open) {
       $('account-details').open = false;
       $('account-details').querySelector('summary').focus();
@@ -47,6 +87,9 @@ window.PelicanUI = (() => {
     document.querySelectorAll('.dropdown[open]').forEach(closeMenu);
   });
   document.addEventListener('focusin', event => {
+    const filter = floatingFilter();
+    if (filter && !filter.contains(event.target) && !opener(filter).contains(event.target)) filter.close();
+    if (!event.target.closest('#account-details')) $('account-details').open = false;
     document.querySelectorAll('.dropdown[open]').forEach(menu => {
       if (!menu.contains(event.target)) menu.open = false;
     });
@@ -56,7 +99,10 @@ window.PelicanUI = (() => {
   function bindFilters(filters) {
     const panel = filters.querySelector('dialog.filter-options');
     panel.addEventListener('close', () => {
-      document.querySelector(`[aria-controls="${panel.id}"]`).setAttribute('aria-expanded','false');
+      if (panel.open) return;
+      opener(panel).setAttribute('aria-expanded','false');
+      panel.style.removeProperty('top');
+      panel.style.removeProperty('left');
     });
     matchMedia('(max-width:800px)').addEventListener('change', () => panel.close());
     const chips = filters.querySelector('.filter-chips');
@@ -69,7 +115,8 @@ window.PelicanUI = (() => {
       fields.forEach(field => field.value = field.options?.[0]?.value ?? '');
       const first = fields[0];
       first.dispatchEvent(new Event(first.type === 'search' ? 'input' : 'change', {bubbles:true}));
-      inputs[0].focus();
+      if (!inputs[0].disabled && inputs[0].getClientRects().length) inputs[0].focus();
+      else opener(panel).focus();
     }
     function render() {
       const fields = active();
@@ -131,5 +178,20 @@ window.PelicanUI = (() => {
   }
   $('show-gallery').onclick = () => switchView(false);
   $('show-history').onclick = () => switchView(true);
-  return {renderFilters, switchView, setBatch};
+  function confirmAction(title, description, action) {
+    const dialog = $('confirm-action');
+    if (dialog.open) return Promise.resolve(false);
+    const version = sessionVersion;
+    $('confirm-title').textContent = title;
+    $('confirm-description').textContent = description;
+    $('confirm-accept').textContent = action;
+    dialog.returnValue = '';
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => {
+        resolve(dialog.returnValue === 'confirm' && version === sessionVersion && adminAuthenticated);
+      }, {once:true});
+      dialog.showModal();
+    });
+  }
+  return {renderFilters, switchView, setBatch, closeFilters, confirmAction};
 })();

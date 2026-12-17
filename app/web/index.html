@@ -29,7 +29,7 @@
         <span class="connection" id="connection" role="status">连接中</span>
         <div class="tools">
           <details id="account-details" class="managed">
-            <summary aria-label="账号与模型详情"><span id="account-brief">账号</span></summary>
+            <summary aria-label="账号与模型详情"><span id="account-brief" role="status">账号</span></summary>
             <div><strong>本机 Codex</strong><p id="gallery-account-status" role="status"></p><p class="field-note">切换登录账号后请重新同步。</p></div>
           </details>
           <button class="button managed" id="gallery-sync-account">同步账号</button>
@@ -69,7 +69,7 @@
           <div id="time-navigation" class="tools">
             <select id="slot-picker" aria-label="选择半小时时段"></select>
             <button id="slot-prev" class="button" aria-label="上一段">上一段</button><button id="slot-next" class="button" aria-label="下一段">下一段</button>
-            <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary" aria-label="查看时段">查看时段</button>
+            <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary" aria-label="查看时段">查看<span>时段</span></button>
           </div>
         <div id="monitor-more" hidden>
           <div class="schedule-row">
@@ -86,7 +86,8 @@
         <div class="runbar">
           <label class="prompt-switch" hidden>提示词<select id="gallery-current-prompt" aria-label="当前提示词" disabled></select></label>
           <div class="run-feedback">
-            <span id="gallery-test-state" role="status"></span>
+            <span id="gallery-test-state" aria-hidden="true"></span>
+            <span id="run-announcement" class="visually-hidden" role="status"></span>
           </div>
           <div class="run-actions">
             <button class="button" id="settings-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-panel"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2.1"/><circle cx="12" cy="14" r="2.1"/></svg>设置<span id="draft-dot" hidden>未保存</span></button>
@@ -167,9 +168,19 @@
               <form id="request-form" autocomplete="off" class="shared-settings">
                 <h3>请求参数</h3><p class="field-note">所有循环组共用，已开始的请求沿用原配置。</p>
                 <div class="advanced-fields">
-                    <div class="form-row"><div><label for="timeout">请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required></div><div><label for="max-tokens">输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
-                    <p id="timeout-help" class="field-note">10–1800 秒</p>
-                    <label for="retry-count">失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">Token 上限仅适用于 API。</p>
+                  <div class="form-row">
+                    <div><label for="timeout">请求超时 / 秒</label>
+                      <input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required>
+                      <p id="timeout-help" class="field-note">10–1800 秒</p>
+                    </div>
+                    <div><label for="max-tokens">输出 Token 上限</label>
+                      <input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" aria-describedby="limit-help" required>
+                      <p id="limit-help" class="field-note">仅适用于 API 节点</p>
+                    </div>
+                  </div>
+                  <label for="retry-count">失败重试次数</label>
+                  <input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required aria-describedby="retry-help">
+                  <p id="retry-help" class="field-note">0–5 次，设为 0 不重试</p>
                     <h3 class="guest-permissions">访客权限</h3>
                     <p class="field-note">开启后，访客可以提交自己的 API 配置。结果公开保留一小时。</p>
                     <label class="toggle-row" for="guest-enabled"><span><b>允许访客使用自己的接口生成</b></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
@@ -201,7 +212,7 @@
           </div>
           <div class="gallery-head gallery-filters" id="gallery-quick">
             <select id="filter" aria-label="筛选请求状态"><option value="all">全部状态</option><option value="success">请求成功</option><option value="error">请求失败</option><option value="running">生成中</option></select><select id="group-filter" aria-label="画廊分组方式"><option value="none">不分组</option><option value="loop_group">按循环组分组</option><option value="node">按节点分组</option><option value="model">按模型分组</option><option value="prompt">按提示词分组</option><option value="date">按日期分组</option></select>
-            <button class="button" aria-controls="extra-filters" aria-expanded="false">更多筛选</button>
+            <button class="button" aria-controls="extra-filters" aria-haspopup="dialog" aria-expanded="false">更多筛选</button>
           </div>
           <div class="tools" id="gallery-actions">
             <button class="button managed" id="batch-mode" data-clear="clear-run-selection" aria-pressed="false">批量管理</button>
@@ -215,7 +226,7 @@
         <section id="gallery-content" class="gallery-section" aria-label="作品" data-view>
           <div class="gallery-filters" data-filters="gallery-quick">
             <dialog class="filter-options" aria-label="更多筛选" id="extra-filters">
-              <h2>更多筛选</h2>
+              <div class="row filter-title"><h2>更多筛选</h2><button class="icon-button" type="button" data-dismiss-filter aria-label="收起筛选">×</button></div>
               <label hidden>生成账号<select id="account-filter" aria-label="筛选生成账号"><option value="all">全部账号</option></select></label>
               <label>接入方式<select id="protocol-filter" aria-label="筛选协议"><option value="all">全部接入方式</option><option value="codex">本机 Codex</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
               <label>来源<select id="source-filter" aria-label="筛选来源"><option value="all">全部来源</option><option value="scheduled">定时</option><option value="manual">手动</option><option value="retry">重试</option></select></label>
@@ -240,10 +251,10 @@
               <label class="history-search"><input aria-label="搜索记录" id="history-search" type="search" maxlength="160" placeholder="编号、模型、组名、提示词名或账号" autocomplete="off"></label>
               <label><select aria-label="请求状态" id="history-status"><option value="all">全部状态</option><option value="success">请求成功</option><option value="error">请求失败</option><option value="cancelled">手动取消</option><option value="running">生成中</option></select></label>
               <label><select aria-label="时间范围" id="history-period"><option value="all">全部时间</option><option value="24h">最近 24 小时</option><option value="7d">最近 7 天</option></select></label>
-              <button class="button" aria-controls="history-extra" aria-expanded="false">更多筛选</button>
+              <button class="button" aria-controls="history-extra" aria-haspopup="dialog" aria-expanded="false">更多筛选</button>
             </div>
             <dialog class="filter-options" aria-label="更多筛选" id="history-extra">
-              <h2>更多筛选</h2>
+              <div class="row filter-title"><h2>更多筛选</h2><button class="icon-button" type="button" data-dismiss-filter aria-label="收起筛选">×</button></div>
               <label>生成账号<select id="history-account"><option value="all">全部账号</option><option value="unknown">账号未记录</option><option value="api">API 节点</option></select></label>
               <label>生成模型<select id="history-model"><option value="all">全部模型</option></select></label>
               <label>循环组<select id="history-group"><option value="all">全部循环组</option><option value="single">单个模型 / 历史记录</option></select></label>
@@ -260,24 +271,34 @@
         </section>
       </section>
       <details class="panel maintenance managed">
-        <summary>数据维护</summary>
+        <summary>数据维护 <span class="field-note">所有账号 · 不受当前筛选限制</span></summary>
         <div class="gallery-cleanup">
-          <button class="button delete-art-button" id="cleanup-empty-runs" hidden>清理无画面记录</button>
-          <span class="field-note">清理所有账号的空记录，含已收藏的空记录。保留生成中、排队和有画面的作品，统计不变。</span>
+          <button class="button delete-art-button" id="cleanup-empty-runs" hidden>清理空记录</button>
+          <div><h3>清理无画面记录</h3><p class="field-note">包含已收藏的空记录。保留生成中、排队和有画面的作品，统计不变。</p></div>
         </div>
         <div class="database-panel">
           <button id="database-reset" class="button delete-art-button" disabled>清空生成数据</button>
-          <p>清空作品、原始输出、访客结果和统计，保留配置。有收藏时不可清空。</p>
+          <div><h3>清空生成数据</h3><p>永久清空作品、原始输出、访客结果及统计。保留配置，有收藏或任务正在执行时不可清空。</p></div>
           <p id="database-message" class="form-message" role="status"></p>
         </div>
       </details>
       <footer><span class="managed">关闭最后一个操作页或连续失败 2 次会暂停生成。</span><span><a href="https://github.com/fishxcode/pelecanus" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <code>__GIT_COMMIT__</code></span></footer>
     </main>
+    <dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-description"></p>
+        <div class="delete-auth-actions">
+          <button class="button" id="confirm-cancel" value="cancel" autofocus>取消</button>
+          <button class="button danger" id="confirm-accept" value="confirm"></button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="auth-dialog" aria-labelledby="auth-title"><form id="auth-form"><div class="dialog-head"><h2 id="auth-title">登录</h2><button class="icon-button" type="button" aria-label="关闭登录" id="auth-close" data-close>×</button></div><p id="auth-description">请输入管理密码。</p><label for="admin-token">管理密码</label><input id="admin-token" autofocus type="password" autocomplete="current-password" maxlength="256" required><div id="confirm-password-row" hidden><label for="confirm-password">确认密码</label><input id="confirm-password" aria-describedby="auth-error" type="password" autocomplete="new-password" maxlength="256"></div><p id="auth-error" role="status"></p><button class="button primary full" id="auth-submit">登录</button></form></dialog>
-    <dialog id="guest-dialog" aria-labelledby="settings-title"><section id="guest-panel" class="panel settings-panel" aria-labelledby="settings-title" hidden><div class="dialog-head"><h2 id="settings-title">访客生成</h2><button type="button" class="icon-button" aria-label="关闭访客生成" data-close>×</button></div><form id="guest-form" autocomplete="off">
+    <dialog id="guest-dialog" aria-labelledby="settings-title"><section id="guest-panel" class="panel settings-panel" aria-labelledby="settings-title" hidden><div class="dialog-head"><h2 id="settings-title">访客生成</h2><button type="button" class="icon-button" aria-label="关闭访客生成" data-close>×</button></div><p class="guest-disclosure">使用你自己的接口生成。结果和脱敏域名对所有人可见，保留 1 小时。</p><form id="guest-form" autocomplete="off">
           <label for="base-url">API 地址</label><input id="base-url" type="text" placeholder="https://example.com/v1" required autocomplete="off" maxlength="2048" spellcheck="false" data-secret>
           <label for="api-key">API Key</label><input id="api-key" type="text" placeholder="仅用于本次请求" required autocomplete="off" maxlength="4096" spellcheck="false" data-secret>
-          <p class="field-note">地址部分公开，密钥保密。结果公开 1 小时。</p>
+          <p class="field-note">密钥仅用于本次请求，离开输入框后自动遮蔽。</p>
           <label for="model">模型名称</label><input id="model" value="gpt-6-luna" required maxlength="120" autocomplete="off">
           <div class="form-row"><div><label for="effort">思考强度</label><select id="effort"><option value="none">none</option><option value="minimal">minimal</option><option selected value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option><option value="ultra">ultra</option></select></div><div><label for="protocol">接口协议</label><select id="protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></div></div>
           <label for="guest-retries">失败重试次数</label><select id="guest-retries"><option value="0">不重试</option><option value="1">重试 1 次</option><option value="2" selected>重试 2 次（最多 3 次请求）</option><option value="3">重试 3 次</option><option value="5">重试 5 次</option></select>

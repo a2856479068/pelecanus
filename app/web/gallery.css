@@ -53,7 +53,7 @@
   .monitor-toggle span {display:none}
   .timeline-head .legend {gap:4px}
   .timeline-head .legend i {width:6px;height:6px;margin-right:2px}
-  .timeline-head .monitor-toggle::after {content:"+"}
+  .timeline-head .monitor-toggle::after {content:" ＋"}
   .timeline-head .monitor-toggle[aria-expanded=true]::after {content:"−"}
 }
 .timeline .empty,.legend .empty {background:#ffffff2b}
@@ -82,7 +82,7 @@
 .gallery-group-title {display:flex;gap:12px;align-items:center;grid-column:1/-1;font-size:16px;margin-top:6px}
 .gallery-group-title span {font-size:12px;color:var(--muted);font-weight:400;white-space:nowrap}
 .run-card {position:relative;display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:12px;background:white;transition:box-shadow .16s,border-color .16s}
-.run-card:hover {box-shadow:0 4px 16px #193e3510;border-color:#afc9bb}
+.run-card:hover,.run-card:focus-within {border-color:#84ad9f}
 .run-card.selected {border-color:var(--green);box-shadow:0 0 0 2px var(--green)}
 .run-select {display:none}
 .selecting .run-select {display:flex;align-items:center;gap:6px;position:absolute;top:6px;left:6px;z-index:1;padding:8px 10px;border-radius:6px;background:#fffffff2;font-size:12px;min-height:40px;cursor:pointer}
@@ -97,12 +97,27 @@
 .card-body {display:flex;flex-direction:column;flex:1;gap:4px;padding:14px;min-width:0}
 .card-top {display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px}
 .card-top .badge {margin-left:auto}
-.card-body h3 {font-size:15px;margin-top:3px}
+.card-body h3 {font-size:16px;line-height:24px;margin-top:3px}
 .card-body p {color:var(--muted);font-size:12px}
 .card-body .card-error {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--red)}
 .card-actions {position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:auto;padding-top:10px}
 .card-actions:empty {display:none}
-.card-actions .button {font-size:13px;padding:6px 9px;min-height:34px}
+.card-top time {font-variant-numeric:tabular-nums}
+.card-body:has(.card-error) .card-group {display:none}
+.card-body .card-error {margin-bottom:6px}
+.no-preview.error {color:var(--red)}
+.no-preview.running {color:var(--info)}
+.card-top .badge {max-width:100%}
+.preview:focus-visible .overlay {opacity:1}
+#detail-dialog .dialog-head h2 {line-height:1.45}
+#detail-dialog .detail-meta {gap:8px 16px;line-height:1.65}
+#detail-dialog .detail-actions {padding-block:12px;border-top:1px solid var(--line)}
+#detail-body .detail-error {padding:12px;background:#fff2ed;border-radius:10px;font-size:14px}
+#detail-body .detail-meta>span {min-width:0;max-width:100%}
+#detail-body .detail-actions:empty {display:none}
+@media(min-width:960px) and (max-width:1199px){.gallery {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:768px) and (max-width:959px){.gallery {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card-actions .button {font-size:13px;padding:6px 9px;min-height:36px}
 .card-actions .dropdown {position:static}
 .card-actions .dropdown [data-menu] {bottom:calc(100% - 5px);left:0;right:auto;min-width:min(152px,100%);width:max-content;max-width:100%;z-index:5}
 .card-actions .dropdown:last-child:not(:only-child) [data-menu] {left:auto;right:0}
@@ -136,14 +151,8 @@
 #detail-body details {border-top:1px solid var(--line);padding:4px}
 .history-row {display:flex;width:100%;align-items:center;justify-content:space-between;gap:15px;text-align:left;padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .history-row:hover {background:var(--mint)}
-@container artwork (min-width:1000px) {
-  .authenticated .filter-options[open]:not(:modal) {grid-template-columns:repeat(6,minmax(0,1fr))}
-}
-@container artwork (width < 1000px) {
-  .authenticated .filter-options[open]:not(:modal) {grid-template-columns:repeat(3,minmax(0,1fr))}
-}
-@container artwork (width < 976px) {.gallery {grid-template-columns:repeat(3,minmax(0,1fr))}}
-@container artwork (width < 728px) {
+@container artwork (width < 1120px) {.gallery {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container artwork (width < 884px) {
   .gallery {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .card-body {padding:10px 8px}
   .card-top {gap:4px}
@@ -206,9 +215,9 @@
   .timeline {margin-bottom:0}
   .schedule-row {display:flex;gap:8px}
   .schedule-row #frequency {display:inline;margin:0}
-  #time-navigation {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin-top:6px}
-  #time-navigation select {font-size:14px;padding:6px;max-width:none;text-overflow:ellipsis}
-  #time-navigation .button {font-size:13px;min-height:44px;padding-inline:9px}
+  #time-navigation {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin-top:4px}
+  #time-navigation select {font-size:16px;min-height:44px;padding:5px;max-width:none;text-overflow:ellipsis}
+  #time-navigation .button {font-size:13px;height:44px;min-height:44px;padding:0 9px}
   #time-navigation :is(#slot-prev,#slot-next) {font-size:0;gap:0;width:44px}
   #time-navigation #slot-prev::before {content:"‹";font-size:22px}
   #time-navigation #slot-next::before {content:"›";font-size:22px}
@@ -216,13 +225,13 @@
   #slot-prev {grid-row:1;grid-column:1}
   #slot-picker {grid-row:1;grid-column:2}
   #slot-next {grid-row:1;grid-column:3}
-  #slot-open {grid-row:1;grid-column:4;font-size:0;gap:0}
-  #slot-open::after {content:"查看";font-size:13px}
+  #slot-open {grid-row:1;grid-column:4;gap:0}
+  #slot-open span {display:none}
   #slot-latest {grid-column:1/-1}
   .monitor-panel:has(#monitor-more[hidden]) :is(#slot-latest,.stats,.timeline-axis,.legend) {display:none}
   .monitor-panel:has(#monitor-more:not([hidden])) #time-navigation {display:grid}
   .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3 {position:static;clip-path:none;width:auto;height:auto}
-  .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3::after {content:" · 每格 30 分钟";color:#c9dfd6;font-size:11px;font-weight:400}
+  .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3::after {content:" · 每格 30 分钟";color:#c9dfd6;font-size:12px;font-weight:400}
   .monitor-panel:has(#monitor-more[hidden]) .model-info p {display:none}
   .monitor-panel:has(#monitor-more[hidden]) #gallery-group-hint:not(.upgrade-needed) {display:none}
   .monitor-panel:has(#monitor-more[hidden]) .model-info {grid-template-columns:minmax(0,1fr)}
