@@ -85,24 +85,36 @@
             <span id="gallery-test-state" role="status"></span>
           </div>
           <div class="run-actions">
-            <button class="button" id="settings-toggle" aria-expanded="false" aria-controls="settings-panel">设置</button>
+            <button class="button" id="settings-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-panel"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2.1"/><circle cx="12" cy="14" r="2.1"/></svg>设置<span id="draft-dot" hidden>未保存</span></button>
             <button class="button" id="gallery-sync-account">同步账号</button>
             <button class="button" id="gallery-once" disabled>生成一次</button>
             <button class="button primary" id="gallery-start" disabled>开始循环</button>
             <button class="button primary" id="gallery-stop" disabled hidden>暂停</button>
           </div>
         </div>
-        <section id="settings-panel" aria-label="生成设置" hidden>
-          <div class="settings-header row">
-            <div class="switcher" role="group" aria-label="设置类别">
-              <button id="group-options" aria-pressed="true">循环组</button>
-              <button id="prompt-options" aria-pressed="false">提示词与参数</button>
-            </div>
-            <button class="icon-button" id="close-settings" aria-label="收起设置">×</button>
+      </section>
+      <dialog id="settings-panel" aria-labelledby="settings-title-main">
+        <div class="settings-header">
+          <div class="row"><h2 id="settings-title-main">生成设置</h2>
+            <button class="icon-button" id="close-settings" aria-label="关闭设置" autofocus>×</button>
           </div>
-          <p id="settings-info" class="field-note" role="status"></p>
-          <div id="admin-content" hidden>
-            <section id="group-options-panel" class="combo-panel" aria-label="循环组">
+          <div id="drawer-run" class="row" hidden>
+            <span id="drawer-state"></span>
+            <button class="button" id="drawer-stop" type="button">暂停</button>
+          </div>
+          <p class="field-note error" id="drawer-error" role="alert"></p>
+          <div class="switcher" id="settings-tabs" role="tablist" aria-label="设置类别">
+            <button id="group-options" role="tab" aria-selected="true" aria-controls="group-options-panel">循环组</button>
+            <button id="prompt-options" role="tab" aria-selected="false" aria-controls="prompt-panel" tabindex="-1">提示词</button>
+            <button id="request-options" role="tab" aria-selected="false" aria-controls="request-panel" tabindex="-1">请求与访客</button>
+          </div>
+        </div>
+        <div id="settings-progress" hidden>
+          <p id="settings-info" role="status"></p>
+          <button class="button" id="retry-settings" hidden>重新读取</button>
+        </div>
+        <div id="admin-content" hidden>
+            <section id="group-options-panel" class="combo-panel" role="tabpanel" aria-labelledby="group-options" tabindex="0">
               <div class="group-workspace-body">
                 <aside class="group-library" aria-labelledby="group-library-title">
                   <div class="group-library-heading"><h3 id="group-library-title">循环组 <span id="group-count">0</span></h3><button class="button secondary" type="button" id="new-loop-group">＋ 新建</button></div>
@@ -115,12 +127,10 @@
                   <div class="group-basics"><div><label for="loop-group-name">组名称</label><input id="loop-group-name" maxlength="60" required placeholder="组名称"></div><div class="interval-field"><label for="loop-group-interval">生成间隔</label><div><input id="loop-group-interval" type="number" min="1" max="86400" step="1" value="1800" required aria-describedby="group-interval-help"><span>秒</span></div></div></div>
                   <p id="group-interval-help" class="field-note">每张完成后计时。</p>
                   <section class="group-models" aria-labelledby="group-models-title"><div class="group-models-heading"><div><h4 id="group-models-title">模型顺序</h4></div><button class="button secondary" type="button" id="add-group-pair">＋ 添加模型</button></div><div id="group-pair-list" aria-label="模型与思考强度组合"></div></section>
-                  <div class="group-savebar"><p id="group-selection-summary" class="field-note" role="status"></p><button class="button" type="button" id="reload-group" hidden>重新载入</button><button class="button primary" type="submit" id="save-loop-group">保存循环组</button></div>
-                  <p id="group-result" class="form-message" role="status" aria-live="polite"></p>
                 </form>
               </div>
             </section>
-            <section id="prompt-panel" aria-label="提示词与参数" hidden>
+            <section id="prompt-panel" role="tabpanel" aria-labelledby="prompt-options" tabindex="0" hidden>
               <div class="group-workspace-body">
                 <aside class="group-library" aria-label="提示词预设">
                   <div class="group-library-heading"><h3>提示词预设</h3><button class="button" type="button" id="new-prompt">＋ 新建</button></div>
@@ -138,27 +148,36 @@
                   <div class="prompt-caption"><label for="task-prompt-editor">生成提示词</label><span id="prompt-length"></span></div>
                   <textarea id="task-prompt-editor" name="task_prompt" rows="6" required aria-describedby="prompt-length prompt-note"></textarea>
                   <p class="field-note" id="prompt-note">所有循环组共用。当前提示词及生成记录中的提示词会公开展示。</p>
-                  <div class="prompt-tools prompt-savebar">
-                    <p id="save-message" role="status"></p>
-                    <button class="button" type="button" id="reload-prompt" hidden>重新载入</button>
-                    <button class="button" type="button" id="select-prompt" hidden>设为当前</button>
-                    <button id="admin-save" class="button primary" type="submit">保存预设</button>
-                  </div>
                 </form>
               </div>
+            </section>
+            <section id="request-panel" role="tabpanel" aria-labelledby="request-options" tabindex="0" hidden>
               <form id="request-form" autocomplete="off" class="shared-settings">
-                <details class="admin-advanced"><summary>请求参数与访客权限</summary><div class="advanced-fields">
+                <h3>请求参数</h3><p class="field-note">所有循环组共用，已开始的请求沿用原配置。</p>
+                <div class="advanced-fields">
                     <div class="form-row"><div><label for="timeout">请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required></div><div><label for="max-tokens">输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
                     <p id="timeout-help" class="field-note">10–1800 秒</p>
                     <label for="retry-count">失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">Token 上限仅适用于 API。</p>
                     <label class="toggle-row" for="guest-enabled"><span><b>允许访客使用自己的接口生成</b></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
-                    <div class="row"><p id="parameter-message" role="status"></p><button id="save-parameters" class="button primary">保存参数</button></div>
-                  </div></details>
+                </div>
               </form>
             </section>
+          <div class="drawer-foot group-savebar" data-for="group-options">
+            <div><p id="group-selection-summary" class="field-note" role="status"></p><p id="group-result" class="form-message" role="status"></p></div>
+            <button class="button" type="button" id="reload-group" hidden>重新载入</button>
+            <button class="button primary" type="submit" form="loop-group-form" id="save-loop-group">保存循环组</button>
           </div>
-        </section>
-      </section>
+          <div class="drawer-foot" data-for="prompt-options" hidden>
+            <p id="save-message" role="status"></p>
+            <button class="button" type="button" id="reload-prompt" hidden>重新载入</button>
+            <button class="button" type="button" id="select-prompt" hidden>设为当前</button>
+            <button id="admin-save" class="button primary" form="admin-form" type="submit">保存预设</button>
+          </div>
+          <div class="drawer-foot" data-for="request-options" hidden>
+            <p id="parameter-message" role="status"></p><button id="save-parameters" class="button primary" form="request-form" type="submit">保存参数</button>
+          </div>
+        </div>
+      </dialog>
       <p id="operation-message" class="operation-message" role="status"></p>
       <section id="workspace" aria-label="作品与记录">
         <div class="workspace-head">

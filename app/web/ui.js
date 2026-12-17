@@ -20,7 +20,7 @@ window.PelicanUI = (() => {
     const button = event.target.closest('button');
     if (button?.matches('[data-dialog]')) $(button.dataset.dialog).showModal();
     if (button?.matches('[data-close]')) button.closest('dialog').close();
-    if (button?.matches('button[aria-controls]') && button.id !== 'settings-toggle') {
+    if (button?.matches('button[aria-controls]') && button.id !== 'settings-toggle' && button.getAttribute('role') !== 'tab') {
       const expanded = button.getAttribute('aria-expanded') !== 'true';
       button.setAttribute('aria-expanded', String(expanded));
       const target = $(button.getAttribute('aria-controls'));

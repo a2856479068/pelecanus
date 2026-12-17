@@ -130,7 +130,9 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     assert.match(await gallery.locator('#frequency').innerText(),/45 秒/);
     await admin.locator('#group-options').click();
     assert.match(await admin.locator('.loop-group-card').filter({hasText:'模型对比'}).innerText(),/当前组/);
+    await admin.locator('#close-settings').click();
     await admin.locator('#gallery-current-group').selectOption('1');
+    await admin.locator('#settings-toggle').click();
     await gallery.waitForFunction(()=>document.querySelector('#gallery-current-group').value==='1');
     assert.equal(await admin.locator('#task-prompt-editor').inputValue(),'尚未保存的提示词');
     assert.equal(config.enabled,false);

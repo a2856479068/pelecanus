@@ -69,6 +69,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.equal(accountReads,0,'Opening settings only loads the saved snapshot');
     assert.equal(modelReads,0,'Opening admin does not scan model catalog');
     assert.match(await page.locator('#gallery-account-status').textContent(), /Account a.*手动同步/);
+    await page.locator('#close-settings').click();
     identity='b'; modelGate=gate(); releases.push(modelGate);
     await page.locator('#gallery-sync-account').click();
     await page.waitForFunction(() => document.querySelector('#gallery-account-status').textContent.includes('Account b') && document.querySelector('#gallery-account-status').textContent.includes('正在同步模型'));
@@ -105,8 +106,10 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.locator('#gallery-once').click();
     await page.waitForFunction(() => document.querySelector('#gallery-test-state').textContent.includes('准备生成'));
     assert.equal(await page.locator('#gallery-stop').isEnabled(),true);
-    await page.locator('#gallery-stop').click();
+    await page.click('#settings-toggle');
+    await page.click('#drawer-stop');
     await page.waitForFunction(() => !document.querySelector('#gallery-once').disabled);
+    await page.click('#close-settings');
     assert.equal(stops,1);
     await page.goto('http://pelican.test/');
     await page.waitForFunction(() => !document.querySelector('#gallery-once').disabled);
@@ -171,6 +174,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.deepEqual([accountReads, modelReads], beforeEmpty, 'First entry must ask for manual sync instead of reading Codex');
     assert.equal(await page.locator('#gallery-start').isDisabled(),true);
     assert.equal(await page.locator('#gallery-once').isDisabled(),true);
+    await page.click('#close-settings');
     await page.locator('#gallery-sync-account').click(); await ready();
     assert.match(await page.locator('#gallery-account-status').textContent(), /Account e.*1 个模型/);
     assert.deepEqual([accountReads, modelReads], [beforeEmpty[0]+1, beforeEmpty[1]+1]);
@@ -199,6 +203,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.locator('#gallery-account-status').filter({hasText:'模型读取失败'}).waitFor();
     assert.equal(await page.locator('#gallery-sync-account').innerText(),'重试同步');
     assert.deepEqual([accountReads,modelReads],beforeAuto);
+    await page.click('#close-settings');
     await page.locator('#gallery-sync-account').click();
     await page.locator('#gallery-account-status').filter({hasText:/手动同步.*1 个模型/}).waitFor();
     assert.deepEqual([accountReads,modelReads],[beforeAuto[0]+1,beforeAuto[1]+1]);

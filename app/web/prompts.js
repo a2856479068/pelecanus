@@ -48,6 +48,7 @@ window.PelicanPrompts = (() => {
     }));
   }
   function controls() {
+    updateDrafts();
     const count = Array.from(editor.value).length;
     const valid = name.value.trim() && Array.from(name.value.trim()).length <= 60 && editor.value.trim() && count <= 4000;
     const locked = busy || loading || !editing;
@@ -118,7 +119,7 @@ window.PelicanPrompts = (() => {
     if (!catalog.length && $('prompt-panel').hidden) return;
     renderList();
     controls();
-    if (!failed && !$('settings-panel').hidden && !$('prompt-panel').hidden && signature !== catalogVersion) void open();
+    if (!failed && $('settings-panel').open && !$('prompt-panel').hidden && signature !== catalogVersion) void open();
   }
   async function mutate(path, data, action) {
     if (busy || loading || !adminAuthenticated) return;
@@ -161,6 +162,7 @@ window.PelicanPrompts = (() => {
     } finally {
       if (session === sessionVersion) {
         busy = false;
+        if (action !== 'select') settingsFeedback($('save-message').textContent, $('save-message').classList.contains('error'));
         renderTestingControls();
         controls();
         PelicanLive.invalidate(false);
@@ -221,5 +223,5 @@ window.PelicanPrompts = (() => {
     message('');
     controls();
   }
-  return {open, update, clear, get busy() { return busy; }};
+  return {open, update, clear, get dirty() { return dirty; }, get busy() { return busy; }};
 })();

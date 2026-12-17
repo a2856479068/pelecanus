@@ -59,14 +59,11 @@
 .group-pair-row .button {border:0;padding:0;background:transparent;color:var(--red)}
 .group-pair-row .button:disabled {color:var(--muted);opacity:.6}
 .pair-warning:not(:empty) {grid-column:2/-1;margin:0}
-.group-savebar {border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
 .group-savebar .field-note {font-size:13px;color:var(--ink)}
 .group-savebar button {min-width:110px}
 .shared-settings {padding:22px}
 .shared-settings-heading {margin-bottom:16px}
 #task-prompt-editor {min-height:132px}
-.admin-advanced {margin-top:16px;border-block:1px solid var(--line)}
-.admin-advanced summary span {font-size:12px;margin-left:10px;color:var(--muted)}
 .advanced-fields {max-width:720px;padding:12px 0}
 .advanced-fields>label {margin-top:12px}
 .history-quick {display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)) auto;align-items:end;gap:12px}
@@ -183,14 +180,98 @@
 .run-feedback span:empty {display:none}
 .run-feedback span {min-width:0;max-width:100%}
 #gallery-test-state:not(:empty):not(.error) {color:var(--green)}
-#settings-panel {border-top:1px solid var(--line)}
-.settings-header {padding:14px 18px;border-bottom:1px solid var(--line)}
-#settings-info:not(:empty) {padding:18px}
-#admin-content {overflow:hidden;border-radius:0 0 12px 12px}
-#request-form .row {margin-top:18px}
-#request-form {padding-block:0;border-top:1px solid var(--line)}
-#request-form .admin-advanced {margin:0;border:0}
-#request-form summary {padding-block:14px}
+html {scrollbar-gutter:stable}
+#settings-panel {
+  --pad:24px;
+  position:fixed;inset:0 0 0 auto;margin:0;width:min(720px,100%);max-width:100%;
+  height:100dvh;max-height:100dvh;padding:0;border:0;border-radius:0;
+  background:var(--paper);box-shadow:-14px 0 48px #102b2229;overflow:hidden;
+  opacity:0;transform:translateX(32px);
+  transition:opacity .14s,transform .14s,overlay .14s allow-discrete,display .14s allow-discrete;
+}
+#settings-panel[open] {
+  display:grid;grid-template-rows:auto minmax(0,1fr);opacity:1;transform:none;
+  transition-duration:.18s
+}
+#settings-panel::backdrop {background:#112b2452;backdrop-filter:none}
+@starting-style {#settings-panel[open] {opacity:0;transform:translateX(32px)}}
+#settings-panel h2 {font-size:20px;line-height:28px;margin:0}
+#settings-panel p,#settings-panel label {margin:0}
+#settings-panel .settings-header {padding:16px var(--pad);border-bottom:1px solid var(--line)}
+#close-settings {border-color:transparent;background:var(--bg)}
+#close-settings:hover {background:var(--mint);color:var(--green)}
+#drawer-run {margin-top:12px;flex-wrap:nowrap;color:var(--primary);background:var(--mint);padding:8px 12px;border-radius:10px;font-size:13px}
+#drawer-state {min-width:0;overflow-wrap:anywhere}
+#drawer-stop {color:var(--red);border-color:#d9bdb9;min-height:36px}
+#settings-tabs {margin-top:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:#edf3f0}
+#settings-tabs button {position:relative;padding-inline:4px;min-height:40px}
+#settings-tabs [aria-selected=true] {background:white;color:var(--primary);box-shadow:0 1px 4px #1c392520}
+#settings-tabs .has-draft::after,#draft-dot {content:"";width:7px;height:7px;position:absolute;border-radius:50%;background:#af690d}
+#settings-tabs .has-draft::after {right:7px;top:8px}
+#settings-toggle {position:relative}
+#draft-dot {right:3px;top:3px;font-size:0}
+#settings-progress {text-align:center;align-self:center;padding:var(--pad)}
+#retry-settings {margin-top:12px}
+#admin-content {min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto}
+#settings-panel [role=tabpanel] {overflow:auto;min-height:0;padding:var(--pad);overscroll-behavior:contain;outline-offset:-3px}
+#settings-panel .group-workspace-body {display:block}
+#settings-panel .group-library {border:0;background:none;padding:0;margin-bottom:18px}
+#settings-panel .loop-group-editor,#settings-panel .shared-settings {padding:0}
+#settings-panel .group-editor-heading {margin-bottom:12px}
+#settings-panel label:not(.toggle-row) {display:block}
+#settings-panel .group-basics input,#settings-panel .shared-settings input:not([type=checkbox]) {margin-top:5px}
+#settings-panel .field-note:not(:empty) {margin-top:6px}
+#settings-panel .advanced-fields>label {margin-top:18px}
+#settings-panel .advanced-fields {padding:16px 0 0}
+#settings-panel .advanced-fields .toggle-row {padding-block:12px;border-top:1px solid var(--line)}
+#settings-panel .drawer-foot {
+  padding:14px var(--pad) max(14px,env(safe-area-inset-bottom));border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;background:#f9fbfa
+}
+.drawer-foot>:first-child {flex:1;min-width:90px}
+#settings-panel .drawer-foot p {margin:0;font-size:13px}
+#settings-panel .drawer-foot .form-message {padding:0;margin-top:3px;background:none}
+#settings-panel .drawer-foot .button {min-height:40px}
+#settings-panel .drawer-foot:has(.form-message:not(:empty)) #group-selection-summary:not(.error) {display:none}
+#settings-panel .group-pair-row {grid-template-columns:24px minmax(0,1fr) 140px 78px 44px}
+#settings-panel .group-pair-row label {grid-column:auto}
+#settings-panel .group-pair-number {grid-column:auto;line-height:40px}
+#settings-panel .group-pair-row select {padding-inline:8px}
+#settings-panel .group-pair-row .button {min-height:40px}
+@media(max-width:1199px) {#settings-panel {width:min(640px,92vw)}}
+@media(max-width:767px) {
+  #settings-panel {width:100%;--pad:16px}
+  #settings-panel .settings-header {padding-block:12px}
+  #settings-panel .button,#settings-panel .icon-button,#settings-tabs button,#settings-panel .drawer-foot .button,#settings-panel .group-pair-row .button {min-height:44px}
+  #settings-panel .icon-button {min-width:44px}
+  #settings-panel button {font-size:13px}
+  #settings-panel #close-settings {font-size:22px}
+  #settings-tabs {margin-top:10px}
+  #settings-panel .drawer-foot {gap:8px}
+  #settings-panel .drawer-foot .button {padding-inline:10px}
+  #settings-panel .drawer-foot>:first-child:not(:empty) {min-width:100px}
+  #settings-panel .drawer-foot[data-for="prompt-options"] p:not(:empty) {flex-basis:100%}
+  #settings-panel .group-pair-row {grid-template-columns:24px minmax(0,1fr) 84px 44px}
+  #settings-panel .group-pair-row label:nth-child(2) {grid-column:2/-1}
+  #settings-panel .group-pair-row label:nth-child(3) {grid-column:2}
+  #settings-panel input:not([type=checkbox]),#settings-panel select,#settings-panel textarea {font-size:16px;min-height:44px}
+}
+@media(max-width:430px) {
+  #settings-panel .group-pair-row {grid-template-columns:minmax(0,1fr) 80px 44px}
+  #settings-panel .group-pair-row label:nth-child(2) {grid-column:1/-1}
+  #settings-panel .group-pair-row label:nth-child(3) {grid-column:1}
+  #settings-panel .group-pair-number {grid-column:1/-1;line-height:16px}
+}
+@media(max-width:359px) {
+  #settings-panel .group-pair-row {grid-template-columns:minmax(0,1fr) 64px}
+  #settings-panel .group-pair-row label:nth-child(3) {grid-column:1/-1}
+}
+@media(max-height:540px) {
+  #settings-panel .settings-header,#settings-panel .drawer-foot {padding-block:6px}
+  #settings-tabs,#drawer-run {margin-top:4px}
+  #drawer-run {padding-block:2px}
+}
+@media(prefers-reduced-motion:reduce) {#settings-panel {transition:none}}
 .prompt-switch {display:flex;align-items:center;gap:10px;flex:0 1 280px;min-width:178px;white-space:nowrap}
 .prompt-switch select {min-width:0;margin:0;font-weight:550;text-overflow:ellipsis}
 .run-feedback {flex:1}
@@ -210,7 +291,6 @@
 .prompt-tools h3 {font-size:17px;margin-right:auto}
 .prompt-caption {margin-top:14px;justify-content:space-between}
 #prompt-length {font:12px var(--mono);color:var(--muted)}
-.prompt-savebar {margin:16px 0 0;justify-content:flex-end}
 #save-message {margin-right:auto}
 #save-message.error,#prompt-length.error {color:var(--red)}
 #parameter-message {font-size:13px;color:var(--green)}
@@ -221,7 +301,7 @@
 }
 @media(max-width:600px) {
   #prompt-panel .button,#prompt-list button,.prompt-switch select {min-height:44px}
-  .prompt-tools h3,.prompt-savebar p:not(:empty) {flex-basis:100%}
+  .prompt-tools h3 {flex-basis:100%}
   #prompt-panel .button {font-size:13px;padding-inline:10px}
   #prompt-list {max-height:148px}
   .prompt-switch {font-size:13px}

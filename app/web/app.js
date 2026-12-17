@@ -309,6 +309,7 @@ function renderTestingControls() {
   $('gallery-group-hint').textContent = !state?.settings.group_schedule_version ? '请重启程序'
     : state?.settings.active_group_name ? `间隔 ${PelicanLive.interval(state.settings.interval_seconds).split('（')[0]}`
     : '请先设置循环组';
+  renderDrawerStatus();
   select.title = active || state?.stopping ? '暂停后可切组' : state?.settings.active_group_name || '';
 }
 
@@ -366,6 +367,7 @@ async function controlTesting(operation) {
     operationMessage(operation === 'once' ? `已提交 #${result.id}` : '');
   } catch (error) {
     if (sequence !== testingSequence) return;
+    if (settingsPanel.open) $('drawer-error').textContent = error.message;
     if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
     operationMessage(error.message, true);
   } finally { if (sequence === testingSequence) { testingBusy = false; testingStopping = false; renderTestingControls(); } }

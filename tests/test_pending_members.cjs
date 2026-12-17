@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     assert.equal(active.settings.interval_seconds,150);
     if (process.env.PELICAN_TEST_OUTPUT) {
       for (const [p,file] of [[page,'pending-desktop'],[mobile,'pending-phone']]) {
-        await p.locator('#gallery-testing-controls').screenshot({path:path.join(process.env.PELICAN_TEST_OUTPUT,file+'.png')});
+        await p.locator('#settings-panel').screenshot({path:path.join(process.env.PELICAN_TEST_OUTPUT,file+'.png')});
       }
     }
     await second(mobile).locator('[data-group-repeat]').fill('2');

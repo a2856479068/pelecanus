@@ -26,6 +26,7 @@ function chooseEditor(group) {
 document.getElementById('group-search').addEventListener('input', filterGroups);
 function markGroupDirty() {
   groupDirty = true;
+  updateDrafts();
   $('group-result').textContent = '';
 }
 document.getElementById('loop-group-form').addEventListener('input', markGroupDirty);
@@ -153,6 +154,7 @@ function updateGroupSummary() {
 }
 function editGroup(group = null) {
   groupDirty = false;
+  updateDrafts();
   editingGroup = group;
   editingGroupId = group?.id ?? null;
   $('group-editor-title').textContent = group ? group.name : '新建循环组';

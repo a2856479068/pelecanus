@@ -85,15 +85,18 @@ function clearWorkspace() {
   sessionVersion++;
   observedAutoSync = '';
   accountSyncController?.abort();
-  catalogLoaded = settingsLoading = formDirty = groupDirty = false;
+  catalogLoaded = settingsLoading = formDirty = groupDirty = groupBusy = saving = false;
+  $('save-parameters').disabled = false;
   codexModels = []; codexCombinations = []; loopGroups = []; codexFingerprint = '';
   config = editingGroup = editingGroupId = null;
   groupEditKey = '';
   $('admin-content').hidden = true;
   PelicanPrompts.clear();
   $('request-form').reset();
-  $('request-form').querySelector('details').open = false;
-  setSettingsMode(false);
+  setSettingsMode('group-options');
+  $('drawer-state').textContent = $('drawer-error').textContent = '';
+  for (const pane of settingsPanel.querySelectorAll('[role="tabpanel"]')) pane.scrollTop = 0;
+  updateDrafts();
   $('loop-group-form').reset();
   $('group-search').value = '';
   for (const id of ['loop-group-list','group-pair-list','editing-note','group-editor-title',
@@ -210,45 +213,137 @@ function showSettings(values) {
   $('guest-enabled').checked = config.guest_enabled;
 }
 
-function setSettingsMode(prompt) {
-  $('group-options').setAttribute('aria-pressed', String(!prompt));
-  $('prompt-options').setAttribute('aria-pressed', String(prompt));
-  $('group-options-panel').hidden = prompt;
-  $('prompt-panel').hidden = !prompt;
-  if (prompt) PelicanPrompts.open();
+const settingsPanel = $('settings-panel');
+const settingsTabs = [...$('settings-tabs').querySelectorAll('[role="tab"]')];
+function confirmReload(event) {
+  event.preventDefault();
+  event.returnValue = true;
 }
-$('group-options').onclick = () => setSettingsMode(false);
-$('prompt-options').onclick = () => setSettingsMode(true);
+function updateDrafts() {
+  const flags = [groupDirty, PelicanPrompts.dirty, formDirty];
+  const count = flags.filter(Boolean).length;
+  settingsTabs.forEach((tab,i) => {
+    tab.classList.toggle('has-draft', flags[i]);
+    tab.setAttribute('aria-label', tab.textContent + (flags[i] ? '，未保存' : ''));
+  });
+  $('draft-dot').hidden = !count;
+  $('settings-toggle').title = count ? '有 ' + count + ' 项未保存，收起后保留在本页' : '生成设置';
+  if (count) window.addEventListener('beforeunload', confirmReload);
+  else window.removeEventListener('beforeunload', confirmReload);
+}
+function settingsFeedback(text, error = false) {
+  if (text && !settingsPanel.open && adminAuthenticated) operationMessage(text, error);
+}
+function setSettingsMode(selected) {
+  for (const tab of settingsTabs) {
+    const active = tab.id === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $(tab.getAttribute('aria-controls')).hidden = !active;
+    settingsPanel.querySelector('[data-for="' + tab.id + '"]').hidden = !active;
+  }
+  if (selected === 'prompt-options' && config) void PelicanPrompts.open();
+}
+settingsTabs.forEach((tab, index) => {
+  tab.onclick = () => setSettingsMode(tab.id);
+  tab.onkeydown = event => {
+    const length = settingsTabs.length;
+    const pos = {ArrowLeft:index+length-1, ArrowRight:index+1, Home:0, End:length-1}[event.key];
+    if (pos == null) return;
+    event.preventDefault();
+    const target = settingsTabs[pos % length];
+    target.click();
+    target.focus();
+  };
+});
+
+function renderDrawerStatus() {
+  if (!settingsPanel.open) return;
+  const stop = $('gallery-stop');
+  const run = state?.timeline.find(item => item.id === state.running);
+  const label = $('gallery-test-state').textContent || (state?.settings.enabled ? '等待下一轮' : '已暂停');
+  $('drawer-run').hidden = stop.hidden && !state?.settings.pause_reason && PelicanLive.fresh();
+  $('drawer-stop').hidden = stop.hidden;
+  $('drawer-stop').disabled = stop.disabled;
+  $('drawer-state').textContent = [label, run && (run.model + ' · ' + run.effort)].filter(Boolean).join('　');
+}
+$('drawer-stop').onclick = () => { if (!$('gallery-stop').disabled) void controlTesting('stop'); };
+
+let loadSettingsController, backdropPressed = false;
+function closeSettings() {
+  loadSettingsController?.abort();
+  loadSettingsController = null;
+  settingsLoading = false;
+  if (settingsPanel.open) settingsPanel.close();
+  $('settings-toggle').setAttribute('aria-expanded','false');
+  if (adminAuthenticated) $('settings-toggle').focus({preventScroll:true});
+}
+function outsideDrawer(event) {
+  const r = settingsPanel.getBoundingClientRect();
+  return event.target === settingsPanel && (event.clientX < r.left || event.clientX > r.right ||
+    event.clientY < r.top || event.clientY > r.bottom);
+}
+settingsPanel.onpointerdown = event => { backdropPressed = outsideDrawer(event); };
+settingsPanel.onclick = event => {
+  if (backdropPressed && outsideDrawer(event)) closeSettings();
+  backdropPressed = false;
+};
+settingsPanel.oncancel = event => { event.preventDefault(); closeSettings(); };
+$('close-settings').onclick = closeSettings;
+$('settings-toggle').onclick = () => toggleSettings(!settingsPanel.open);
+$('retry-settings').onclick = () => toggleSettings(true);
 
 async function toggleSettings(open) {
-  $('settings-panel').hidden = !open;
-  $('settings-toggle').setAttribute('aria-expanded', String(open));
-  if (!open || !adminAuthenticated) return;
-  if (matchMedia('(max-width:940px)').matches) $('gallery-testing-controls').scrollIntoView({block:'start'});
+  if (!open) return closeSettings();
+  if (!adminAuthenticated) return;
+  if (!settingsPanel.open) {
+    settingsPanel.showModal();
+    $('settings-toggle').setAttribute('aria-expanded','true');
+    $('close-settings').focus({preventScroll:true});
+    $('drawer-error').textContent = '';
+    renderDrawerStatus();
+  }
   void refreshCodex();
-  if (!$('prompt-panel').hidden) PelicanPrompts.open();
-  if (config || settingsLoading) return;
+  if (config) {
+    if (!$('prompt-panel').hidden) void PelicanPrompts.open();
+    return;
+  }
+  if (settingsLoading) return;
   const version = sessionVersion;
+  const controller = new AbortController();
+  loadSettingsController = controller;
+  const signal = controller.signal;
   settingsLoading = true;
-  $('settings-info').textContent = '读取设置…';
+  $('retry-settings').hidden = true;
+  $('settings-progress').hidden = false;
+  $('settings-info').textContent = '';
+  $('admin-content').setAttribute('aria-busy','true');
+  const delay = setTimeout(() => {
+    if (!signal.aborted) $('settings-info').textContent = '正在读取设置…';
+  }, 200);
   try {
-    const [values,groups] = await Promise.all([api('/api/admin/settings'),api('/api/admin/groups')]);
-    if (!adminAuthenticated || version !== sessionVersion) return;
+    const [values,groups] = await Promise.all(['settings','groups'].map(key => api('/api/admin/'+key, undefined, {signal})));
+    if (signal.aborted || !adminAuthenticated || version !== sessionVersion) return;
     loopGroups = groups;
     showSettings(values);
     renderGroups();
     editGroup(loopGroups.find(group => group.id === config.active_group_id));
-    $('settings-info').textContent = '';
+    $('settings-progress').hidden = true;
     $('admin-content').hidden = false;
-    if (matchMedia('(max-width:940px)').matches && !$('settings-panel').hidden) {
-      $('gallery-testing-controls').scrollIntoView({block:'start'});
-    }
+    if (!$('prompt-panel').hidden) void PelicanPrompts.open();
   } catch (error) {
-    if (version === sessionVersion) $('settings-info').textContent = error.message + '，收起后可重试';
-  } finally { if (version === sessionVersion) settingsLoading = false; }
+    if (signal.aborted || version !== sessionVersion) return;
+    $('settings-info').textContent = error.message;
+    $('retry-settings').hidden = false;
+  } finally {
+    clearTimeout(delay);
+    if (loadSettingsController === controller) {
+      loadSettingsController = null;
+      settingsLoading = false;
+      $('admin-content').setAttribute('aria-busy','false');
+    }
+  }
 }
-$('settings-toggle').onclick = () => toggleSettings($('settings-panel').hidden);
-$('close-settings').onclick = () => { toggleSettings(false); $('settings-toggle').focus(); };
 
 function updateSettings(value) {
   if (!adminAuthenticated) return;
@@ -289,7 +384,9 @@ function updateSettings(value) {
 
 $('request-form').oninput = () => {
   formDirty = true;
+  updateDrafts();
   draftVersion++;
+  $('parameter-message').classList.remove('error');
   $('parameter-message').textContent = '未保存';
 };
 $('request-form').onsubmit = async event => {
@@ -308,9 +405,15 @@ $('request-form').onsubmit = async event => {
       formDirty = false;
       showSettings(saved);
       $('parameter-message').textContent = '已保存';
+      settingsFeedback('请求参数与访客权限已保存');
+      updateDrafts();
     }
-  } catch (error) { if (version === sessionVersion) $('parameter-message').textContent = error.message; }
-  finally { saving = $('save-parameters').disabled = false; }
+  } catch (error) {
+    if (version !== sessionVersion) return;
+    $('parameter-message').textContent = error.message;
+    $('parameter-message').classList.add('error');
+    settingsFeedback(error.message,true);
+  } finally { if (version === sessionVersion) saving = $('save-parameters').disabled = false; }
 };
 async function groupAction(fn) {
   if (groupBusy) return;
@@ -322,7 +425,13 @@ async function groupAction(fn) {
   updateGroupSummary();
   try { await fn(version); }
   catch (error) { if (version !== sessionVersion) return; $('group-result').textContent = error.message; $('group-result').classList.add('error'); }
-  finally { groupBusy = false; if (version === sessionVersion) { renderGroups(); updateGroupSummary(); } }
+  finally {
+    if (version === sessionVersion) {
+      groupBusy = false;
+      renderGroups();
+      settingsFeedback($('group-result').textContent, $('group-result').classList.contains('error'));
+    }
+  }
 }
 $('new-loop-group').addEventListener('click', () => { chooseEditor(); });
 $('add-group-pair').addEventListener('click', () => { if (!groupBusy) { addGroupPair(); markGroupDirty(); } });

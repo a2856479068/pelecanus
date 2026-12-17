@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     const original = await q('task-prompt-editor').inputValue();
     assert.ok(original);
     assert.equal(await q('prompt-name').isEditable(), false);
-    await b.click('#request-form summary');
+    await b.click('#request-options');
     await b.fill('#timeout','123');
     await q('new-prompt').click();
     const title = '骑行 <样例> & ' + '长'.repeat(44);
@@ -82,8 +82,10 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
       });
       assert.deepEqual(overflow,[], 'horizontal overflow at ' + width + ': ' + overflow);
       if (process.env.PELICAN_TEST_OUTPUT && [390,1440].includes(width))
-        await q('gallery-testing-controls').screenshot({path:path.join(process.env.PELICAN_TEST_OUTPUT, 'presets-' + width + '.png')});
+        await q('settings-panel').screenshot({path:path.join(process.env.PELICAN_TEST_OUTPUT, 'presets-' + width + '.png')});
     }
+    await a.mouse.click(18,160);
+    await q('settings-panel').waitFor({state:'hidden'});
     await q('gallery-once').click();
     await q('group-filter').selectOption('prompt');
     await a.locator('.gallery-group-title').filter({hasText:title}).waitFor();
@@ -92,6 +94,8 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     await a.locator('#detail-dialog[open] .detail-meta').filter({hasText:title}).waitFor();
     assert.equal(await a.locator('#detail-body details').filter({hasText:'本轮实际提示词'}).locator('pre').textContent(),body);
     await a.keyboard.press('Escape');
+    await q('settings-toggle').click();
+    await b.click('#prompt-options');
     await q('task-prompt-editor').fill('未保存的草稿');
     await b.locator('#prompt-list button').filter({hasText:title}).click();
     await b.fill('#task-prompt-editor','其他页面保存');
@@ -104,7 +108,9 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     await q('admin-save').click();
     await q('save-message').filter({hasText:'已保存'}).waitFor();
     assert.equal(await q('task-prompt-editor').inputValue(),'未保存的草稿');
+    await q('close-settings').click();
     await q('gallery-current-prompt').selectOption('1');
+    await q('settings-toggle').click();
     await a.waitForFunction(() => document.querySelector('#prompt-name').readOnly);
     await q('task-prompt-editor').fill('修改内置正文');
     await q('admin-save').click();
