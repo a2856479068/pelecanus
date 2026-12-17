@@ -1,9 +1,11 @@
 """Metadata queries shared by the gallery, history and live status pages."""
 import re
 
+from prompt_store import HISTORICAL
 
-LIST_SELECT = ("SELECT r.*, i.id AS library_image_id FROM runs r "
-               "LEFT JOIN image_library i ON i.run_id=r.id")
+
+LIST_FROM = " FROM runs r LEFT JOIN image_library i ON i.run_id=r.id"
+LIST_SELECT = "SELECT r.*, i.id AS library_image_id" + LIST_FROM
 
 
 def request_status(status):
@@ -71,10 +73,21 @@ def live_timeline(db, since, epoch, previous, redact):
     return dict(timeline=items, timeline_tag=tag)
 
 
+GALLERY_GROUPS = {
+    "none": None,
+    "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
+    "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
+    "prompt": f"COALESCE(NULLIF(r.prompt_name, ''), '{HISTORICAL}')",
+    "model": "r.model",
+    "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
+}
+
+
 def gallery_page(db, where, args, group_expression, page):
     order = f"{group_expression} ASC, r.id DESC" if group_expression else "r.id DESC"
     # Sort only IDs and grouping keys. Sorting entire HTML and SVG documents
     # before applying LIMIT can spill many megabytes to a temporary file.
     ids = "SELECT r.id FROM runs r" + where + f" ORDER BY {order} LIMIT 12 OFFSET ?"
-    return db.execute(LIST_SELECT + f" WHERE r.id IN ({ids}) ORDER BY {order}",
+    select = f"SELECT r.*, i.id AS library_image_id, {group_expression or 'NULL'} AS group_key" + LIST_FROM
+    return db.execute(select + f" WHERE r.id IN ({ids}) ORDER BY {order}",
                       [*args, (page - 1) * 12]).fetchall()

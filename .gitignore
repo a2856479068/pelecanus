@@ -13,6 +13,7 @@
 !/app/
 /app/*
 !/app/server.py
+!/app/prompt_store.py
 !/app/run_queries.py
 !/app/codex_runner.py
 !/app/codex_sync.py
@@ -39,6 +40,7 @@
 !/app/web/live.js
 !/app/web/admin.js
 !/app/web/groups.js
+!/app/web/prompts.js
 !/app/web/records.js
 !/app/web/privacy.js
 !/app/web/previews.js
@@ -53,6 +55,9 @@
 !/zeabur/
 /zeabur/*
 !/zeabur/template.yaml
+!/docs/
+/docs/*
+!/docs/prompts-and-agy-architecture.md
 
 # Runtime data, credentials, backups, and local tools are always private.
 **/data/

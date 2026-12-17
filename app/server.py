@@ -25,10 +25,11 @@ from html.parser import HTMLParser
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
+import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from codex_sync import AccountSync
 from local_runtime import acquire_instance_lock, direct_local_request
-from run_queries import (LIST_SELECT, account_filter, account_options, gallery_page,
+from run_queries import (GALLERY_GROUPS, LIST_SELECT, account_filter, account_options, gallery_page,
                          install_run_indexes, live_timeline, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
@@ -41,7 +42,7 @@ MAX_STREAM_RESPONSE = 16 * 1024 * 1024
 PROMPT = "创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，不能调用skills，不能网络检索，不能调用子智能体，直接生成"
 DEFAULTS = dict(base_url="codex://local", model="gpt-6-luna",
                 effort="low", protocol="codex", api_key="", enabled=False, next_run=None,
-                interval_seconds=1800, task_prompt=PROMPT, timeout_seconds=600, max_output_tokens=16000, guest_enabled=False, retry_count=0, schedule_mode="groups", active_group_id=None, pause_reason="", consecutive_failures=0)
+                interval_seconds=1800, task_prompt=PROMPT, active_prompt_id=None, timeout_seconds=600, max_output_tokens=16000, guest_enabled=False, retry_count=0, schedule_mode="groups", active_group_id=None, pause_reason="", consecutive_failures=0)
 CONSECUTIVE_FAILURE_LIMIT = 2
 NODE_FIELDS = ("base_url", "api_key", "model", "effort", "protocol")
 MODEL_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -161,10 +162,7 @@ def validate_settings(values, old):
     new = dict(old, **normalized_settings(old))
     new.pop("measure_usd", None)  # Retired setting from older installations.
     if "task_prompt" in values:
-        prompt = values["task_prompt"]
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000 or "\x00" in prompt:
-            raise ValueError("提示词必须为 1–4000 个字符，且不能全为空白")
-        new["task_prompt"] = prompt
+        new["task_prompt"] = prompt_store.validate_content(values["task_prompt"])
     for key in ("base_url", "model", "effort", "protocol", "api_key"):
         if key in values:
             if not isinstance(values[key], str) or len(values[key]) > 4096:
@@ -799,6 +797,7 @@ class Monitor:
             db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (json.dumps(DEFAULTS),))
             saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
             config = normalized_settings(saved_config)
+            prompt_store.migrate(db, config, PROMPT)
             if not db.execute("SELECT 1 FROM nodes").fetchone():
                 db.execute("INSERT INTO nodes(name,base_url,api_key,model,effort,protocol,active,enabled) VALUES (?,?,?,?,?,?,1,1)",
                            ("默认节点", *(config[key] for key in NODE_FIELDS)))
@@ -1333,10 +1332,12 @@ class Monitor:
             db.execute("UPDATE nodes SET active=1 WHERE id=?", (node_id,))
         return self.settings(public=True)
 
-    def save(self, values):
+    def save(self, values, *, http=False):
         with self.lock:
             previous = self.settings()
             config = validate_settings(values, previous)
+            if 'active_prompt_id' in values:
+                raise ValueError('请通过提示词预设切换操作选择提示词')
             if 'active_group_id' in values:
                 raise ValueError('请通过循环组切换操作选择当前组')
             if config['enabled']:
@@ -1344,6 +1345,8 @@ class Monitor:
                 self._require_schedule_account(config)
                 self._arm_page_watch()
             with self.db() as db:
+                if "task_prompt" in values:
+                    prompt_store.save_legacy(db, config, http=http)
                 if config['enabled'] and not previous['enabled']:
                     config.update(consecutive_failures=0, pause_reason='')
                 if config["enabled"]:
@@ -1423,8 +1426,8 @@ class Monitor:
                 if preparing.is_set() or revision != self.account_revision:
                     raise ValueError('已手动停止生成')
                 current = self._run_config(db, node_id)
-                # A concurrent settings edit must not submit the old selection.
-                keys = (*NODE_FIELDS, 'active_node_id', 'task_prompt', 'active_group_id')
+                # Bind the latest prompt at insertion without dropping a scheduled repeat.
+                keys = (*NODE_FIELDS, 'active_node_id', 'active_group_id')
                 if any(config.get(key) != current.get(key) for key in keys):
                     raise ValueError('准备期间生成配置已更改，请重新生成')
                 config = current
@@ -1435,11 +1438,12 @@ class Monitor:
                     config['_codex_account'] = {key: value for key, value in status.items()
                                                 if key not in ('models', 'combinations')}
                 prompt = config["task_prompt"]
-                row = db.execute("""INSERT INTO runs (started,status,source,model,base_url,effort,protocol,scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,account_fingerprint,account_label)
-                    VALUES (?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?)""",
+                preset = db.execute("SELECT name FROM prompt_presets WHERE id=?", (config["active_prompt_id"],)).fetchone()
+                row = db.execute("""INSERT INTO runs (started,status,source,model,base_url,effort,protocol,scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,account_fingerprint,account_label,prompt_id,prompt_name)
+                    VALUES (?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?,?,?)""",
                     (now, source, config["model"], config["base_url"], config["effort"], config["protocol"],
                      "", "", prompt, config["active_node_id"], config["node_name"], config.get("group_id"), config.get("group_name", ""),
-                     account_fingerprint, account_label))
+                     account_fingerprint, account_label, config["active_prompt_id"], preset["name"]))
                 run_id = row.lastrowid
                 config['_usage_run_started'] = now
                 if source == "manual":
@@ -1585,7 +1589,8 @@ class Monitor:
     def prepare_guest(self, values):
         if values.get("protocol") not in ("responses", "chat"):
             raise ValueError("访客仅支持 API 调用，不能使用本机 Codex 登录")
-        if not self.settings()["guest_enabled"]:
+        settings = self.settings()
+        if not settings["guest_enabled"]:
             raise ValueError("访客检测暂未开放")
         allowed = {"base_url", "api_key", "model", "effort", "protocol", "retry_count"}
         if set(values) - allowed:
@@ -1596,7 +1601,7 @@ class Monitor:
         if parse.urlsplit(config["base_url"]).scheme != "https":
             raise ValueError("访客检测仅支持公网 HTTPS 地址")
         config["_guest"] = True
-        config["task_prompt"] = self.settings()["task_prompt"]
+        config["task_prompt"] = settings["task_prompt"]
         host = parse.urlsplit(config["base_url"]).hostname or ""
         published = dict(id=secrets.token_hex(12), status="queued", submitted=time.time(), started=None, finished=None,
                          model=redact(config["model"], config), effort=config["effort"], protocol=config["protocol"],
@@ -1764,13 +1769,13 @@ class Monitor:
         return [self.serialize(row, include_account=include_account) for row in rows]
 
     def history(self, page=1, status="all", account="all", model="all", group="all",
-                search="", period="all", selection_only=False, favorite="all"):
+                search="", period="all", selection_only=False, favorite="all", prompt=""):
         """Admin-only pagination and selection across the entire saved history."""
         if (type(page) is not int or not 1 <= page <= 1000000
                 or status not in ("all", "success", "error", "running", "cancelled")
                 or period not in ("all", "24h", "7d")
                 or favorite not in ("all", "yes", "no")
-                or any(not isinstance(value, str) or len(value) > 160 for value in (account, model, group, search))):
+                or any(not isinstance(value, str) or len(value) > 160 for value in (account, model, group, search, prompt))):
             raise ValueError("生成记录筛选参数无效")
         clauses, args = [], []
         if favorite != "all":
@@ -1791,11 +1796,14 @@ class Monitor:
         if group != "all":
             clauses.append("r.group_name=?")
             args.append("" if group == "single" else group)
+        if prompt:
+            clauses.append("r.prompt_name=?")
+            args.append("" if prompt == prompt_store.HISTORICAL else prompt)
         if period != "all":
             clauses.append("r.started>=?")
             args.append(time.time() - (86400 if period == "24h" else 7 * 86400))
         if search.strip():
-            clauses.append("(CAST(r.id AS TEXT)=? OR instr(lower(r.model || ' ' || r.node_name || ' ' || r.group_name || ' ' || r.account_label || ' ' || r.account_fingerprint), lower(?))>0)")
+            clauses.append(f"(CAST(r.id AS TEXT)=? OR instr(lower(r.model || ' ' || r.node_name || ' ' || r.group_name || ' ' || {GALLERY_GROUPS['prompt']} || ' ' || r.account_label || ' ' || r.account_fingerprint), lower(?))>0)")
             args.extend((search.strip().lstrip("#"), search.strip()))
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.db() as db:
@@ -1811,8 +1819,9 @@ class Monitor:
             accounts = account_options(db)
             models = [row[0] for row in db.execute("SELECT DISTINCT model FROM runs ORDER BY model")]
             groups = [row[0] for row in db.execute("SELECT DISTINCT group_name FROM runs WHERE group_name!='' ORDER BY group_name")]
+            prompts = [row[0] or prompt_store.HISTORICAL for row in db.execute("SELECT DISTINCT prompt_name FROM runs ORDER BY prompt_name")]
         return dict(items=[self.serialize(row, include_account=True) for row in rows], total=total, page=page, pages=pages,
-                    accounts=accounts, models=models, groups=groups)
+                    accounts=accounts, models=models, groups=groups, prompts=prompts)
 
     def stats(self, now=None):
         since = (time.time() if now is None else now) - 86400
@@ -1933,7 +1942,7 @@ class Monitor:
             "effort": ("all", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
             "has_svg": ("all", "yes", "no"),
             "favorite": ("all", "yes", "no"),
-            "group_by": ("none", "node", "loop_group", "model", "date"),
+            "group_by": GALLERY_GROUPS,
         }
         values = locals()
         if type(page) is not int or not 1 <= page <= 1000000 or any(
@@ -1966,12 +1975,7 @@ class Monitor:
             svg = "(EXISTS (SELECT 1 FROM image_library i WHERE i.run_id=r.id) OR COALESCE(r.svg,'')!='')"
             clauses.append(svg if has_svg == "yes" else "NOT " + svg)
         where = " WHERE " + " AND ".join(clauses)
-        group_expression = {
-            "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
-            "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
-            "model": "r.model",
-            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
-        }.get(group_by)
+        group_expression = GALLERY_GROUPS[group_by]
         with self.db() as db:
             db.execute("BEGIN")
             if selection_only:
@@ -1985,11 +1989,9 @@ class Monitor:
             rows = gallery_page(db, where, args, group_expression, page)
             accounts = account_options(db) if include_account else None
         items = [self.serialize(row, include_account=include_account) for row in rows]
-        for item in items:
-            item["group_key"] = ((item.get("node_name") or "历史节点") if group_by == "node" else
-                                  (item.get("group_name") or "单个模型 / 历史记录") if group_by == "loop_group" else
-                                  item.get("model") if group_by == "model" else
-                                  time.strftime("%Y-%m-%d", time.localtime(item["started"])) if group_by == "date" else None)
+        if group_by == "model":
+            for item in items:
+                item["group_key"] = item["model"]
         return dict(items=items,total=total,page=page,pages=pages,group_by=group_by,
                     **({"accounts": accounts} if include_account else {}))
 
@@ -2027,13 +2029,18 @@ class Monitor:
             result.pop("prompt", None)
         return result
 
-    def state(self, timeline_tag=None):
+    def prompts(self):
+        with self.lock, self.db() as db:
+            active = db.execute("SELECT json_extract(value,'$.active_prompt_id') FROM settings WHERE id=1").fetchone()[0]
+            return prompt_store.presets(db, active)
+
+    def state(self, timeline_tag=None, *, include_prompts=False):
         # All scheduling mutations use this same lock. Return one coherent
         # database snapshot, never a client-side guess of the current state.
         with self.lock:
-            return self._state_snapshot(timeline_tag)
+            return self._state_snapshot(timeline_tag, include_prompts)
 
-    def _state_snapshot(self, timeline_tag):
+    def _state_snapshot(self, timeline_tag, include_prompts=False):
         now = time.time()
         with self.db() as db:
             db.execute("BEGIN")
@@ -2051,6 +2058,10 @@ class Monitor:
             queued_ids = list(queued_counts)
             stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
         with self.db() as db:
+            active = settings["active_prompt_id"]
+            prompt_name = db.execute("SELECT name FROM prompt_presets WHERE id=?", (active,)).fetchone()[0]
+            if include_prompts:
+                timeline["prompts"] = prompt_store.presets(db, active, summary=True)
             queued_rows = {row['id']: row for row in db.execute(
                 f"SELECT id,model,effort FROM nodes WHERE id IN ({','.join('?' for _ in queued_ids)})", queued_ids
             ).fetchall()} if queued_ids else {}
@@ -2061,7 +2072,8 @@ class Monitor:
         if account.get('identity_source') == 'auto_sync':
             auto = ('pending' if account.get('error_code') == 'sync_pending'
                     else 'ready' if account.get('logged_in') and account['models'] else 'failed')
-        return dict(settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
+        return dict(active_prompt_id=active, active_prompt_name=prompt_name,
+                    settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
                     auto_sync=auto, auto_sync_id=f'{self.timeline_epoch}-{self.account_revision}' if auto else None,
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
@@ -2215,6 +2227,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/admin/"):
                 if not self.authorized():
                     return self.send({"error": "请输入管理口令"}, status=401)
+                if url.path == "/api/admin/prompts":
+                    return self.send(monitor.prompts())
                 if url.path == "/api/admin/settings":
                     return self.send(monitor.settings(public=True))
                 if url.path == "/api/admin/nodes":
@@ -2227,7 +2241,7 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             return self.send(monitor.history(page=int(params["page"][0]),
                                 **{key: params.get(key, ["all"])[0] for key in ("status", "account", "model", "group", "period", "favorite")},
-                                search=params.get("search", [""])[0], selection_only=params.get("selection", ["0"])[0] == "1"))
+                                search=params.get("search", [""])[0], prompt=params.get("prompt", [""])[0], selection_only=params.get("selection", ["0"])[0] == "1"))
                         except ValueError as exc:
                             return self.send({"error":str(exc)}, status=400)
                     before = parse.parse_qs(url.query).get("before", [None])[0]
@@ -2250,8 +2264,9 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/admin/codex":
                     return self.send(monitor.codex_snapshot())
             if url.path == "/api/state":
-                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline")),
-                                      authenticated=self.authorized(), personal_mode=self.personal_mode))
+                authorized = self.authorized()
+                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline"), include_prompts=authorized),
+                                      authenticated=authorized, personal_mode=self.personal_mode))
             if url.path == "/api/runs":
                 params = parse.parse_qs(url.query)
                 include_account = self.authorized()
@@ -2340,7 +2355,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.monitor.logout(token)
                 return self.send({"ok":True}, auth_cookie=self.session_cookie())
             if self.path == "/api/admin/settings":
-                return self.send(self.server.monitor.save(values))
+                return self.send(self.server.monitor.save(values, http=True))
+            if self.path == "/api/admin/prompts":
+                return self.send(prompt_store.change(self.server.monitor, values, PROMPT), status=201)
+            preset = re.fullmatch(r"/api/admin/prompts/([1-9]\d{0,17})(?:/(select|reset|delete))?", self.path)
+            if preset:
+                return self.send(prompt_store.change(self.server.monitor, values, PROMPT, int(preset[1]), preset[2]))
             if self.path in ('/api/admin/page/presence','/api/admin/page/leave'):
                 return self.send(self.server.monitor.page_presence(values.get('page_id'),values.get('sequence'),
                     leaving=self.path.endswith('/leave')))
@@ -2428,6 +2448,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "访客队列已满，请稍后再试"}, status=429)
                 return self.send(result, status=202)
             return self.send({"error": "接口不存在"}, status=404)
+        except prompt_store.PromptConflict as exc:
+            self.send(dict(error=str(exc)), status=409)
         except (ValueError, TypeError) as exc:
             self.send(dict(error=str(exc), **({'error_code':exc.code} if isinstance(exc, CodexAccountError) else {})), status=400)
 
