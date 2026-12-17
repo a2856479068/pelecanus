@@ -3,6 +3,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import queue
@@ -23,6 +24,17 @@ _catalog_at = 0
 _catalog_account = ""
 _catalog_command = None
 ACCOUNT_TIMEOUT = 12
+DIRECT_OUTPUT = (
+    "This is a single-turn, text-only response for an HTML/SVG gallery. "
+    "Return the complete requested source directly in the final answer. "
+    "Do not use tools, apps, MCP, skills, subagents or external services. "
+    "Do not create files or pages, run commands, test, browse or report progress."
+)
+DISABLED_FEATURES = (
+    "shell_tool", "shell_snapshot", "multi_agent", "multi_agent_v2",
+    "apps", "plugins", "hooks", "code_mode", "code_mode_host",
+    "browser_use", "computer_use", "image_generation",
+)
 
 
 class CodexAccountError(ValueError):
@@ -72,6 +84,47 @@ def cli_environment():
     for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"):
         env.pop(key, None)
     return env
+
+
+def generation_environment():
+    env = cli_environment()
+    for key in ("CODEX_APP_TOOLS_PIPE_PATH", "CODEX_SESSION_ID", "CODEX_THREAD_ID",
+                "CODEX_TOOL_CALL_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"):
+        env.pop(key, None)
+    return env
+
+
+@contextlib.contextmanager
+def generation_directory():
+    # Child handles can outlive taskkill briefly on Windows. Cleanup must
+    # never replace a generation result, timeout or account failure.
+    root = Path(tempfile.mkdtemp(prefix="pelican-codex-")).resolve()
+    try:
+        yield root
+    finally:
+        for delay in (0, .05, .15, .35, .75, 1.25):
+            if delay:
+                time.sleep(delay)
+            try:
+                shutil.rmtree(root)
+                break
+            except FileNotFoundError:
+                if not root.exists():
+                    break
+            except OSError:
+                pass
+        else:
+            logging.warning("Codex temporary directory cleanup failed after retries")
+
+
+def stop_generation(process):
+    try:
+        stop_process(process)
+    except (OSError, subprocess.TimeoutExpired):
+        if process.poll() is None:
+            logging.warning("Could not confirm termination of Codex PID %s", process.pid)
+            return False
+    return True
 
 
 def _auth_path():
@@ -280,8 +333,7 @@ def call_codex(config, prompt):
     account.setdefault('identity_source', 'manual_sync')
     # No account/model RPC on this path. The actual exec response determines
     # whether the saved model and reasoning effort are currently supported.
-    with tempfile.TemporaryDirectory(prefix="pelican-codex-") as folder:
-        root = Path(folder)
+    with generation_directory() as root:
         final = root / "result.txt"
         image_args, texts = [], []
         if isinstance(prompt, list):
@@ -304,11 +356,14 @@ def call_codex(config, prompt):
                     "--output-last-message", str(final), "-c", 'forced_login_method="chatgpt"',
                     "-c", 'model_provider="openai"', "-c", 'approval_policy="never"',
                     "-c", "model_reasoning_effort=" + json.dumps(config["effort"]),
-                    "-c", "project_doc_max_bytes=0", "-c", "features.shell_tool=false",
-                    "-c", "features.multi_agent=false", "-c", 'web_search="disabled"'] + auth_options() + image_args + ["-"]
+                    "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"',
+                    "-c", "apps._default.enabled=false", "-c", "mcp_servers={}",
+                    "-c", "developer_instructions=" + json.dumps(DIRECT_OUTPUT)]
+        command += [part for feature in DISABLED_FEATURES for part in ("-c", f"features.{feature}=false")]
+        command += auth_options() + image_args + ["-"]
         with (root / "events.jsonl").open("w+b") as events, (root / "stderr.txt").open("w+b") as errors, UsageAttempt(config, account, events) as accounting:
             process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=events, stderr=errors,
-                                       env=cli_environment(), **process_options())
+                                       env=generation_environment(), **process_options())
             accounting.launched = True
             try:
                 process.stdin.write(instructions.encode("utf-8"))
@@ -316,7 +371,6 @@ def call_codex(config, prompt):
                 deadline = time.monotonic() + config["timeout_seconds"]
                 while process.poll() is None:
                     if cancel_event and cancel_event.is_set():
-                        stop_process(process)
                         raise ValueError("已手动停止生成")
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -326,14 +380,15 @@ def call_codex(config, prompt):
                     except subprocess.TimeoutExpired:
                         continue
             except subprocess.TimeoutExpired:
-                stop_process(process)
+                stopped = stop_generation(process)
+                hint = ('已停止本次请求。可在“设置 → 提示词与参数 → 请求参数与访客权限”增加请求超时，或降低思考强度'
+                        if stopped else '无法确认本机 Codex 进程已退出，请检查进程后再试')
                 raise ValueError(
                     f'Codex 生成超时：{config["model"]} / {config["effort"]} '
-                    f'在本站设置的 {config["timeout_seconds"]:g} 秒内未完成，已停止该次任务；'
-                    '请在后台“高级设置”提高“请求超时 / 秒”后重试'
+                    f'在本站设置的 {config["timeout_seconds"]:g} 秒内未完成，{hint}'
                 ) from None
             except BaseException:
-                stop_process(process)
+                stop_generation(process)
                 raise
             events.seek(0)
             usage, failure, completed = {}, "", False

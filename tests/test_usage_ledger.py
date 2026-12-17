@@ -2,6 +2,7 @@ from contextlib import closing
 """Exercise real ephemeral subprocess output without using a Codex account."""
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -24,6 +25,7 @@ class LedgerTests(unittest.TestCase):
         self.path = self.root/'codex-usage.sqlite3'
         self.script = self.root/'fake.py'
         self.script.write_text('''import json, sys, time
+import os
 from pathlib import Path
 args=sys.argv[1:]
 assert '--ephemeral' in args
@@ -31,6 +33,15 @@ assert not (Path.cwd()/'old.txt').exists()
 (Path.cwd()/'old.txt').touch()
 mode=sys.stdin.read()
 print(json.dumps({'type':'thread.started','thread_id':mode}),flush=True)
+if mode=='direct':
+ assert args[args.index('--model')+1]=='gpt-6.3-astra'
+ assert 'model_reasoning_effort="ultra"' in args
+ assert 'apps._default.enabled=false' in args and 'mcp_servers={}' in args
+ for feature in ('shell_tool','multi_agent','multi_agent_v2','apps','plugins','hooks','code_mode_host','browser_use','computer_use'):
+  assert 'features.'+feature+'=false' in args
+ assert any(a.startswith('developer_instructions=') and 'Do not use tools' in a for a in args)
+ assert 'CODEX_APP_TOOLS_PIPE_PATH' not in os.environ and 'CODEX_THREAD_ID' not in os.environ
+ assert 'OPENAI_API_KEY' not in os.environ
 if mode=='max':
  assert args[args.index('--model')+1]=='gpt-6.1-sol'
  assert 'model_reasoning_effort="max"' in args
@@ -94,6 +105,59 @@ Path(args[args.index('--output-last-message')+1]).write_text('<svg/>')
         self.assertEqual(row['state'],'unknown')
         self.assertEqual(row['identity_verified'],0)
         self.assertIsNotNone(row['finished'])
+
+    def test_direct_output_isolated_from_desktop_session(self):
+        config = dict(self.config, model='gpt-6.3-astra', effort='ultra')
+        child_env = dict(runner.cli_environment(), CODEX_APP_TOOLS_PIPE_PATH='fixture', CODEX_THREAD_ID='fixture')
+        with patch.object(runner, 'cli_environment', return_value=child_env):
+            text, usage, _ = runner.call_codex(config, 'direct')
+        self.assertEqual((text, usage), ('<svg/>', USAGE))
+        self.assertEqual(self.rows()[0]['thread_id'], 'direct')
+
+    def test_temporary_handle_lock_is_retried_without_masking_timeout(self):
+        attempts = []
+        remove = shutil.rmtree
+        def locked(path):
+            attempts.append(path)
+            if len(attempts) < 3:
+                raise PermissionError('simulated Windows sharing violation')
+            remove(path)
+        config = dict(self.config, model='gpt-6.3-astra', timeout_seconds=.3)
+        with patch.object(runner.shutil, 'rmtree', side_effect=locked):
+            result = perform_test(config, 'timeout', runner.call_codex)
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('Codex 生成超时：gpt-6.3-astra / ultra', result['error'])
+        self.assertIn('请求参数与访客权限', result['error'])
+        self.assertEqual(result['attempts'], 1)
+        self.assertEqual(len(attempts), 3)
+        self.assertFalse(attempts[0].exists())
+        self.assertEqual(self.rows()[0]['state'], 'unknown')
+
+    def test_persistent_cleanup_error_cannot_erase_completed_result_or_failure(self):
+        paths = [self.root / 'success', self.root / 'failure']
+        for path in paths:
+            path.mkdir()
+        with patch.object(runner.tempfile, 'mkdtemp', side_effect=paths), \
+             patch.object(runner.shutil, 'rmtree', side_effect=PermissionError('private path')), \
+             patch.object(runner.time, 'sleep'), self.assertLogs(level='WARNING') as log:
+            result = perform_test(self.config, 'success', runner.call_codex)
+            with self.assertRaisesRegex(ValueError, '不支持当前模型'):
+                runner.call_codex(self.config, 'unsupported')
+        self.assertEqual((result['status'], result['output']), ('success', '<svg/>'))
+        self.assertEqual([row['state'] for row in self.rows()], ['completed','unknown'])
+        self.assertNotIn('private path', str(log.output))
+
+    def test_stop_process_race_does_not_replace_timeout(self):
+        stop = runner.stop_process
+        def raced(process):
+            stop(process)
+            raise PermissionError('already exited')
+        with patch.object(runner, 'stop_process', side_effect=raced) as killer:
+            result = perform_test(dict(self.config, timeout_seconds=.3), 'timeout', runner.call_codex)
+        killer.assert_called_once()
+        self.assertIn('生成超时', result['error'])
+        self.assertNotIn('PermissionError', result['error'])
+        self.assertEqual(self.rows()[0]['state'], 'unknown')
 
     def test_max_effort_is_sent_unchanged_and_timeout_is_not_model_rejection(self):
         config=dict(self.config,model='gpt-6.1-sol',effort='max',timeout_seconds=.2)
