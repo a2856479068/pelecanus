@@ -1,6 +1,7 @@
 *
 !server.py
 !prompt_store.py
+!group_schedule.py
 !codex_runner.py
 !codex_sync.py
 !run_queries.py

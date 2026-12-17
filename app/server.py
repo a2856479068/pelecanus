@@ -25,6 +25,7 @@ from html.parser import HTMLParser
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
+import group_schedule
 import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from codex_sync import AccountSync
@@ -680,7 +681,8 @@ class Monitor:
         self.stopped = threading.Event()
         self.guest_queue = queue.Queue(maxsize=20)
         # 定时检测队列：每个周期收集一次已启用节点，严格串行执行，避免同时消耗多个上游额度。
-        self.scheduled_queue = []
+        self.schedule_round = group_schedule.Round()
+        self.preparing_node_id = None
         self.guest_workers = []
         self.login_failures = []
         self.run_cancellations = {}
@@ -1097,16 +1099,13 @@ class Monitor:
         global_config = {k:v for k,v in config.items() if k in DEFAULTS and k not in NODE_FIELDS}
         db.execute("UPDATE settings SET value=? WHERE id=1", (json.dumps(global_config),))
 
+    @property
+    def scheduled_queue(self):
+        return self.schedule_round.pending
+
     def groups(self):
-        with self.db() as db:
-            groups = db.execute("SELECT id,name,enabled,created,interval_seconds FROM node_groups ORDER BY id").fetchall()
-            members = db.execute("SELECT id,group_id,name,model,effort,protocol,enabled,repeat_count FROM nodes WHERE group_id IS NOT NULL AND enabled=1 ORDER BY group_id,group_position,id").fetchall()
-        grouped = {row["id"]: [] for row in groups}
-        for row in members:
-            grouped[row["group_id"]].append(dict(id=row["id"], name=row["name"], model=row["model"],
-                                                  effort=row["effort"], protocol=row["protocol"], enabled=bool(row["enabled"]), repeat_count=row['repeat_count']))
-        return [dict(id=row["id"], name=row["name"], enabled=bool(row["enabled"]), created=row["created"],
-                     interval_seconds=row['interval_seconds'], members=grouped[row["id"]]) for row in groups]
+        with self.lock, self.db() as db:
+            return list(group_schedule.read_groups(db).values())
 
     @staticmethod
     def _selected_nodes(db, config):
@@ -1131,7 +1130,7 @@ class Monitor:
             config.update(active_group_id=group_id, interval_seconds=group['interval_seconds'], next_run=None, consecutive_failures=0,
                           pause_reason='循环组已切换，生成仍暂停；请手动开始')
             self.store_settings(db, config)
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
         return self.settings(public=True)
 
     @staticmethod
@@ -1160,62 +1159,11 @@ class Monitor:
         return result
 
     def save_group(self, values, group_id=None):
-        if not isinstance(values, dict) or set(values) - {"name", "enabled", "pairs", "interval_seconds"}:
-            raise ValueError("循环组字段不正确")
-        name = values.get("name", "")
-        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or any(ord(c) < 32 for c in name):
-            raise ValueError("请输入 1–60 字符的循环组名称")
-        pairs = self._group_pairs(values)
-        enabled = values.get("enabled", True)
-        if not isinstance(enabled, bool):
-            raise ValueError("循环组启用状态必须为布尔值")
-        name = name.strip()
-        with self.lock, self.db() as db:
-            old = db.execute("SELECT * FROM node_groups WHERE id=?", (group_id,)).fetchone() if group_id is not None else None
-            if group_id is not None and not old:
-                raise ValueError("循环组不存在")
-            config = self.settings()
-            if old and config['active_group_id'] == group_id:
-                self._require_paused(db)
-            interval = values.get('interval_seconds', old['interval_seconds'] if old else 1800)
-            if type(interval) is not int or not 1 <= interval <= 86400:
-                raise ValueError('组间隔必须为 1–86400 的整数秒')
-            try:
-                if old:
-                    db.execute("UPDATE node_groups SET name=?,enabled=?,interval_seconds=? WHERE id=?", (name, int(enabled), interval, group_id))
-                else:
-                    group_id = db.execute("INSERT INTO node_groups(name,enabled,created,interval_seconds) VALUES (?,?,?,?)", (name, int(enabled), time.time(), interval)).lastrowid
-            except sqlite3.IntegrityError:
-                raise ValueError("循环组名称已存在，请使用其他名称") from None
-            existing = {tuple((row["model"], row["effort"])): row for row in db.execute(
-                "SELECT * FROM nodes WHERE group_id=?", (group_id,)).fetchall()}
-            keep = {(model, effort) for model, effort, _ in pairs}
-            for position, (model, effort, repeat_count) in enumerate(pairs):
-                # Older open pages omit this field; do not erase a saved count.
-                if repeat_count is None:
-                    repeat_count = existing[(model, effort)]['repeat_count'] if (model, effort) in existing else 1
-                if (model, effort) in existing:
-                    db.execute("UPDATE nodes SET enabled=1,group_position=?,repeat_count=? WHERE id=?", (position, repeat_count, existing[(model, effort)]["id"]))
-                    continue
-                base = f"{name} · {model} · {effort}"
-                candidate, suffix = base[:60], 2
-                while db.execute("SELECT 1 FROM nodes WHERE name=?", (candidate,)).fetchone():
-                    tail = f" {suffix}"
-                    candidate, suffix = f"{base[:60-len(tail)]}{tail}", suffix + 1
-                db.execute("INSERT INTO nodes(name,base_url,api_key,model,effort,protocol,active,enabled,group_id,group_position,repeat_count) VALUES (?,?,?,?,?,?,0,1,?,?,?)",
-                           (candidate, "codex://local", "", model, effort, "codex", group_id, position, repeat_count))
-            for key, row in existing.items():
-                if key not in keep:
-                    db.execute("UPDATE nodes SET enabled=0 WHERE id=?", (row["id"],))
-            self._remove_group_from_queue(db, group_id)
-            if config['active_group_id'] is None and enabled:
-                config.update(active_group_id=group_id, interval_seconds=interval)
-                self.store_settings(db, config)
-        return next(group for group in self.groups() if group["id"] == group_id)
+        return group_schedule.save_group(self, values, group_id)
 
     def _remove_group_from_queue(self, db, group_id):
         ids = {row[0] for row in db.execute("SELECT id FROM nodes WHERE group_id=?", (group_id,))}
-        self.scheduled_queue = [node_id for node_id in self.scheduled_queue if node_id not in ids]
+        self.schedule_round.pending = [node_id for node_id in self.scheduled_queue if node_id not in ids]
 
     def set_group_enabled(self, group_id, enabled):
         if not isinstance(enabled, bool):
@@ -1275,6 +1223,9 @@ class Monitor:
             group_id = values.get("group_id", old["group_id"] if old else None)
             if group_id is not None and (type(group_id) is not int or not db.execute("SELECT 1 FROM node_groups WHERE id=?", (group_id,)).fetchone()):
                 raise ValueError("循环组不存在")
+            active_group = self.settings()["active_group_id"]
+            if active_group is not None and (group_id == active_group or old and old["group_id"] == active_group):
+                self._require_paused(db)
             if old and old["active"] and group_id is not None:
                 raise ValueError("当前单个节点不能加入循环组，请先切换其他单个节点")
             if old is None and values.get("protocol", "codex") != "codex" and any(not isinstance(values.get(k), str) or not values[k].strip() for k in ("base_url", "api_key")):
@@ -1295,6 +1246,8 @@ class Monitor:
             node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
             if not node:
                 raise ValueError("节点不存在")
+            if node["group_id"] is not None and node["group_id"] == self.settings()["active_group_id"]:
+                self._require_paused(db)
             base = f"{node['name']}（副本）"
             name, suffix = base, 2
             while db.execute("SELECT 1 FROM nodes WHERE name=?", (name,)).fetchone():
@@ -1362,10 +1315,12 @@ class Monitor:
                 if 'interval_seconds' in values or 'interval_minutes' in values:
                     db.execute('UPDATE node_groups SET interval_seconds=? WHERE id=?', (config['interval_seconds'], config['active_group_id']))
                 if any(key in values for key in NODE_FIELDS):
+                    if previous["active_group_id"] is not None and any(config[k] != previous[k] for k in NODE_FIELDS):
+                        self._require_paused(db)
                     db.execute("UPDATE nodes SET base_url=?,api_key=?,model=?,effort=?,protocol=? WHERE id=?", (*tuple(config[k] for k in NODE_FIELDS), previous['active_node_id']))
                 self.store_settings(db, config)
             if config["schedule_mode"] != previous["schedule_mode"] or not config["enabled"]:
-                self.scheduled_queue.clear()
+                self.schedule_round.clear()
         return self.settings(public=True)
 
     def _run_config(self, db, node_id):
@@ -1392,14 +1347,19 @@ class Monitor:
 
     def start_run(self, source="manual", now=None, node_id=None, require_paused=False):
         now = time.time() if now is None else now
+        def at_head():
+            return node_id is None or (bool(self.scheduled_queue) and self.scheduled_queue[0] == node_id)
+
         def eligible(config):
             if self.stopped.is_set(): raise ValueError('程序正在退出')
             if require_paused and config['enabled']:
                 raise ValueError('请先暂停循环生成，再手动生成一次')
             return source != 'scheduled' or (config['enabled'] and config['next_run'] is not None
-                and config['next_run'] <= now and (node_id is None or node_id in self.scheduled_queue))
+                and config['next_run'] <= now and at_head())
         with self.lock, self.db() as db:
             self.check_page_presence()
+            if source == 'scheduled' and not at_head():
+                return None
             config = self._run_config(db, node_id)
             if not eligible(config):
                 return None
@@ -1409,6 +1369,7 @@ class Monitor:
                 raise ValueError('已有生成任务正在准备或运行，请等待完成')
             preparing = threading.Event()
             self.preparing = preparing
+            self.preparing_node_id = config["active_node_id"]
             revision = self.account_revision
             self._arm_page_watch()
         try:
@@ -1447,11 +1408,11 @@ class Monitor:
                 run_id = row.lastrowid
                 config['_usage_run_started'] = now
                 if source == "manual":
-                    self.scheduled_queue.clear()
+                    self.schedule_round.clear()
                 elif source == "scheduled" and node_id is not None:
                     # Remove before starting the worker: a fast completion must not
                     # race with a scheduler that still sees this node as pending.
-                    self.scheduled_queue.remove(node_id)
+                    self.schedule_round.advance(node_id)
                 config.update(next_run=None, pause_reason="")
                 self.store_settings(db, config)
                 cancel_event = preparing
@@ -1460,6 +1421,7 @@ class Monitor:
             with self.lock:
                 if self.preparing is preparing:
                     self.preparing = None
+                    self.preparing_node_id = None
         threading.Thread(target=self.execute, args=(run_id, config, prompt, cancel_event), daemon=True).start()
         return run_id
 
@@ -1480,7 +1442,7 @@ class Monitor:
             if not ready:
                 raise ValueError("请先选择一个已启用且有可用模型的循环组")
             if not config["enabled"]:
-                self.scheduled_queue.clear()
+                self.schedule_round.clear()
                 running = self.run_cancellations or db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone()
                 config.update(enabled=True, next_run=None if running else time.time(), pause_reason="", consecutive_failures=0)
                 self.store_settings(db, config)
@@ -1494,7 +1456,7 @@ class Monitor:
             if self.preparing:
                 self.preparing.set()
             self.store_settings(db, config)
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
             for event in self.run_cancellations.values():
                 event.set()
             db.execute("UPDATE runs SET status='cancelled',finished=?,error=? WHERE status='running'",
@@ -1533,7 +1495,7 @@ class Monitor:
         config = normalized_settings(json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0]))
         config.update(enabled=False, next_run=None, pause_reason=message + '；循环已暂停，同步账号后可手动开始')
         self.store_settings(db, config)
-        self.scheduled_queue.clear()
+        self.schedule_round.clear()
 
     def _record_schedule_outcome(self, db, run, status):
         """Count final requests in the current loop, independent of deleted history."""
@@ -1549,7 +1511,7 @@ class Monitor:
         if config['consecutive_failures'] >= CONSECUTIVE_FAILURE_LIMIT:
             config.update(enabled=False, next_run=None,
                           pause_reason='连续请求失败 2 次，循环已自动暂停；检查失败原因后可手动开始')
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
         self.store_settings(db, config)
 
     def execute(self, run_id, config, prompt, cancel_event=None):
@@ -1720,7 +1682,7 @@ class Monitor:
             with self.db() as db:
                 settings = self.settings()
                 if not settings["enabled"]:
-                    self.scheduled_queue.clear()
+                    self.schedule_round.clear()
                     return None
                 if self.preparing or self.run_cancellations or db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
                     return None
@@ -1731,8 +1693,8 @@ class Monitor:
                 if settings["next_run"] > now:
                     return None
                 if not self.scheduled_queue:
-                    self.scheduled_queue = [row['id'] for row in self._selected_nodes(db, settings)
-                                            for _ in range(row['repeat_count'])]
+                    self.schedule_round.clear()
+                    self.schedule_round.pending = self.schedule_round.remaining(self._selected_nodes(db, settings))
                 if not self.scheduled_queue:
                     self._schedule_after_finish(db, now)
                     return None
@@ -1742,8 +1704,9 @@ class Monitor:
             return self.start_run("scheduled", now=now, node_id=next_node)
         except ValueError as exc:
             with self.lock, self.db() as db:
-                if next_node in self.scheduled_queue:
-                    self.scheduled_queue.remove(next_node)
+                if not self.scheduled_queue or self.scheduled_queue[0] != next_node:
+                    return None
+                self.schedule_round.advance(next_node)
                 if isinstance(exc, CodexAccountError):
                     self._pause_for_account(db, str(exc))
                 else:
@@ -1922,7 +1885,7 @@ class Monitor:
                 for name in ("image_library", "runs", "guest_results", "run_outcomes"):
                     db.execute(f"DELETE FROM {name}")
                 db.execute("DELETE FROM sqlite_sequence WHERE name IN ('image_library','run_outcomes')")
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
             try:
                 with self.db() as db:
                     db.execute("VACUUM")
@@ -2049,7 +2012,7 @@ class Monitor:
                 timeline = dict(timeline=[self.serialize(r) for r in rows])
             else:
                 timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
-            running = db.execute("SELECT id FROM runs WHERE status='running'").fetchone()
+            running = db.execute("SELECT id,node_id FROM runs WHERE status='running'").fetchone()
         metrics = self.stats(now)
         settings = self.settings(public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
@@ -2058,6 +2021,7 @@ class Monitor:
             queued_ids = list(queued_counts)
             stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
         with self.db() as db:
+            editing = group_schedule.edit_state(self, settings, running)
             active = settings["active_prompt_id"]
             prompt_name = db.execute("SELECT name FROM prompt_presets WHERE id=?", (active,)).fetchone()[0]
             if include_prompts:
@@ -2073,7 +2037,7 @@ class Monitor:
             auto = ('pending' if account.get('error_code') == 'sync_pending'
                     else 'ready' if account.get('logged_in') and account['models'] else 'failed')
         return dict(active_prompt_id=active, active_prompt_name=prompt_name,
-                    settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
+                    settings=public, groups=self.groups(), group_edit=editing, server_time=now, page_presence_required=True, page_presence_transport='stream',
                     auto_sync=auto, auto_sync_id=f'{self.timeline_epoch}-{self.account_revision}' if auto else None,
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
