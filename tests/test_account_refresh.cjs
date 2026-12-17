@@ -183,7 +183,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     const beforeAuto=[accountReads,modelReads];
     autoPhase='pending';
     await page.goto('http://pelican.test/');
-    await page.locator('#gallery-account-status').filter({hasText:'正在同步 Codex'}).waitFor();
+    await page.locator('#gallery-account-status').filter({hasText:'正在同步 Codex'}).waitFor({state:'attached'});
     assert.equal(await page.locator('#gallery-sync-account').isDisabled(),true);
     assert.equal(await page.locator('#gallery-start').isDisabled(),true);
     await page.locator('#settings-toggle').click();
@@ -191,7 +191,7 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.equal(snapshots,0);
     autoPhase='ready';
     await page.evaluate(()=>PelicanLive.invalidate(false));
-    await page.locator('#gallery-account-status').filter({hasText:/自动同步.*1 个模型/}).waitFor();
+    await page.locator('#gallery-account-status').filter({hasText:/自动同步.*1 个模型/}).waitFor({state:'attached'});
     await page.locator('[data-group-model] option[value="fixture"]').waitFor({state:'attached'});
     assert.equal(await page.locator('#gallery-start').isEnabled(),true);
     await page.evaluate(()=>PelicanLive.invalidate(false));
@@ -200,12 +200,12 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.deepEqual([accountReads,modelReads],beforeAuto);
     autoPhase='failed';
     await page.evaluate(()=>PelicanLive.invalidate(false));
-    await page.locator('#gallery-account-status').filter({hasText:'模型读取失败'}).waitFor();
+    await page.locator('#gallery-account-status').filter({hasText:'模型读取失败'}).waitFor({state:'attached'});
     assert.equal(await page.locator('#gallery-sync-account').innerText(),'重试同步');
     assert.deepEqual([accountReads,modelReads],beforeAuto);
     await page.click('#close-settings');
     await page.locator('#gallery-sync-account').click();
-    await page.locator('#gallery-account-status').filter({hasText:/手动同步.*1 个模型/}).waitFor();
+    await page.locator('#gallery-account-status').filter({hasText:/手动同步.*1 个模型/}).waitFor({state:'attached'});
     assert.deepEqual([accountReads,modelReads],[beforeAuto[0]+1,beforeAuto[1]+1]);
     assert.equal(config.enabled,false);
     assert.deepEqual(errors,[]);

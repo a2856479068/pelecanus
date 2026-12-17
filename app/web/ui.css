@@ -90,6 +90,28 @@ body>header {background:white;border-bottom:1px solid var(--line)}
 .connection.offline {color:var(--red)}
 .connection.offline::before {background:var(--red)}
 .topbar .tools {margin-left:auto}
+#account-details {position:relative;font-size:13px}
+#account-details summary {display:flex;align-items:center;gap:8px;list-style:none;padding:8px 10px;min-height:38px;border-radius:8px}
+#account-details summary:hover,#account-details[open] summary {background:var(--mint)}
+#account-details.error summary {color:var(--red)}
+#account-details summary::-webkit-details-marker {display:none}
+#account-details>div {position:absolute;right:0;top:calc(100% + 6px);width:min(324px,90vw);background:white;padding:16px;box-shadow:0 8px 24px #102b2221;border:1px solid var(--line);border-radius:12px;z-index:6;overflow-wrap:anywhere}
+#gallery-account-status {margin-block:6px;color:var(--ink)}
+#gallery-account-status.error {color:var(--red)}
+@media(max-width:800px) {
+  #account-details {position:static}
+  #account-details summary {min-height:44px;padding:4px}
+  #account-details>div {right:var(--gutter)}
+  .topbar .brand {font-size:15px}
+}
+@media(max-width:440px) {
+  .topbar .brand {gap:6px;font-size:14px}
+  .topbar .brand img {width:26px;height:26px}
+  .topbar {column-gap:6px!important}
+  .topbar .tools {gap:4px}
+  .topbar .tools .button {padding-inline:7px}
+  #account-details summary {font-size:12px;gap:4px}
+}
 .topbar .button {min-height:36px;padding:6px 14px}
 .panel {background:white;border:1px solid var(--line);border-radius:12px}
 .form-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}

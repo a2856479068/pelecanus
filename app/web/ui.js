@@ -18,6 +18,7 @@ window.PelicanUI = (() => {
   }, true);
   document.addEventListener('click', event => {
     const button = event.target.closest('button');
+    if (!event.target.closest('#account-details')) $('account-details').open = false;
     if (button?.matches('[data-dialog]')) $(button.dataset.dialog).showModal();
     if (button?.matches('[data-close]')) button.closest('dialog').close();
     if (button?.matches('button[aria-controls]') && button.id !== 'settings-toggle' && button.getAttribute('role') !== 'tab') {
@@ -28,7 +29,10 @@ window.PelicanUI = (() => {
         if (!expanded) target.close();
         else if (matchMedia('(max-width:800px)').matches) target.showModal();
         else target.show();
-      } else target.hidden = !expanded;
+      } else {
+        target.hidden = !expanded;
+        if (expanded && target.id === 'group-catalog') $('group-search').focus({preventScroll:true});
+      }
     }
     document.querySelectorAll('.dropdown[open]').forEach(menu => {
       if (!menu.contains(event.target) || event.target.closest('[data-menu] .button')) closeMenu(menu);
@@ -36,6 +40,10 @@ window.PelicanUI = (() => {
   });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if ($('account-details').open) {
+      $('account-details').open = false;
+      $('account-details').querySelector('summary').focus();
+    }
     document.querySelectorAll('.dropdown[open]').forEach(closeMenu);
   });
   document.addEventListener('focusin', event => {

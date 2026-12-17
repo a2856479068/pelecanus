@@ -24,29 +24,22 @@ window.PelicanPrompts = (() => {
   }
   function renderList() {
     const key = JSON.stringify([catalog.map(item => [item.id,item.name]),activeId,editing?.id]);
-    if (list.dataset.signature === key) return;
-    list.dataset.signature = key;
-    list.replaceChildren(...catalog.map(item => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.setAttribute('aria-pressed', String(editing?.id === item.id));
-      const title = document.createElement('span');
-      title.textContent = item.name;
-      button.title = item.name;
-      button.append(title);
-      if (item.id === activeId) {
-        const label = document.createElement('small');
-        label.textContent = '当前';
-        button.append(label);
+    if (list.dataset.signature !== key) {
+      list.dataset.signature = key;
+      const options = catalog.map(item => new Option(item.name + (activeId === item.id ? '（当前）' : ''), item.id));
+      if (editing && !catalog.some(item => item.id === editing.id)) {
+        options.unshift(new Option(editing.id ? '已删除 · 草稿' : '新建预设', ''));
       }
-      button.onclick = () => {
-        if (busy || loading || item.id === editing?.id || !canDiscard()) return;
-        edit(catalog.find(row => row.id === item.id));
-        editor.focus({preventScroll:true});
-      };
-      return button;
-    }));
+      list.replaceChildren(...options);
+    }
+    list.value = String(editing?.id ?? '');
   }
+  list.onchange = () => {
+    const item = catalog.find(row => row.id === Number(list.value));
+    if (!item || busy || loading || !canDiscard()) return renderList();
+    edit(item);
+    editor.focus({preventScroll:true});
+  };
   function controls() {
     updateDrafts();
     const count = Array.from(editor.value).length;
@@ -59,6 +52,7 @@ window.PelicanPrompts = (() => {
     $('prompt-length').classList.toggle('error', count > 4000);
     editor.disabled = name.disabled = busy || !editing;
     name.readOnly = Boolean(editing?.is_builtin);
+    list.disabled = locked;
     $('new-prompt').disabled = locked;
     $('copy-prompt').disabled = locked;
     $('select-prompt').hidden = !editing?.id || active;
@@ -145,7 +139,9 @@ window.PelicanPrompts = (() => {
         quick.value = String(activeId);
         if (!dirty && catalog.length) edit(result);
         else renderList();
-        operationMessage('已切换提示词为「' + result.name + '」，下次生成生效。');
+        const notice = '已切换为「' + result.name + '」，下次生成生效。';
+        if ($('settings-panel').open) message(notice);
+        else operationMessage(notice);
       } else if (action === 'delete') {
         edit(current() || catalog[0], '已删除预设，历史记录已保留');
       } else {
@@ -154,7 +150,7 @@ window.PelicanPrompts = (() => {
     } catch (error) {
       if (session !== sessionVersion) return;
       quick.value = String(activeId);
-      if (action === 'select') operationMessage(error.message, true);
+      if (action === 'select' && !$('settings-panel').open) operationMessage(error.message, true);
       else {
         conflict = error.status === 409;
         message(error.message, true);

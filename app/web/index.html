@@ -28,6 +28,11 @@
         <h1 class="brand"><img src="/favicon.svg" alt="" width="32" height="32">鹈鹕观察站</h1>
         <span class="connection" id="connection" role="status">连接中</span>
         <div class="tools">
+          <details id="account-details" class="managed">
+            <summary aria-label="账号与模型详情"><span id="account-brief">账号</span></summary>
+            <div><strong>本机 Codex</strong><p id="gallery-account-status" role="status"></p><p class="field-note">切换登录账号后请重新同步。</p></div>
+          </details>
+          <button class="button managed" id="gallery-sync-account">同步账号</button>
           <button class="button" id="guest-open" data-dialog="guest-dialog" hidden>访客生成</button>
           <button class="button primary" id="login-button" hidden>登录</button>
           <button class="button managed" id="gallery-logout" hidden>退出</button>
@@ -42,6 +47,7 @@
               <h2 id="model-title">正在读取</h2>
               <select class="managed" id="gallery-current-group" aria-label="运行组" aria-describedby="gallery-group-hint" disabled></select>
               <span id="plan-state">待同步</span>
+              <span id="queue-status" role="status" hidden></span>
             </div>
             <span id="gallery-group-hint" class="managed"></span>
             <p id="site-name" title=""></p>
@@ -60,16 +66,15 @@
         </div>
         <div class="timeline" id="timeline" role="group" aria-label="最近24小时，使用左右方向键切换时段，回车查看"></div>
         <div class="timeline-axis"><span>24 小时前</span><span id="timeline-interval"></span><span>现在</span></div>
-        <div id="queue-status" role="status" hidden></div>
+          <div id="time-navigation" class="tools">
+            <select id="slot-picker" aria-label="选择半小时时段"></select>
+            <button id="slot-prev" class="button" aria-label="上一段">上一段</button><button id="slot-next" class="button" aria-label="下一段">下一段</button>
+            <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary" aria-label="查看时段">查看时段</button>
+          </div>
         <div id="monitor-more" hidden>
           <div class="schedule-row">
             <span>最近生成 <b id="last-run">待同步</b></span><span id="model-status" class="badge neutral">尚无记录</span>
             <span id="last-duration">待同步</span><span id="frequency">待同步</span>
-          </div>
-          <div class="tools">
-            <select id="slot-picker" aria-label="选择半小时时段"></select>
-            <button id="slot-prev" class="button">上一段</button><button id="slot-next" class="button">下一段</button>
-            <button id="slot-latest" class="button">回到现在</button><button id="slot-open" class="button primary">查看时段</button>
           </div>
           <p><span class="timezone">电脑本地时间</span> · 下次生成 <span id="next-run">待同步</span></p>
           <p><span id="rate-note"></span> <span id="timeline-summary"></span></p>
@@ -81,12 +86,10 @@
         <div class="runbar">
           <label class="prompt-switch" hidden>提示词<select id="gallery-current-prompt" aria-label="当前提示词" disabled></select></label>
           <div class="run-feedback">
-            <span id="gallery-account-status" role="status"></span>
             <span id="gallery-test-state" role="status"></span>
           </div>
           <div class="run-actions">
             <button class="button" id="settings-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-panel"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2.1"/><circle cx="12" cy="14" r="2.1"/></svg>设置<span id="draft-dot" hidden>未保存</span></button>
-            <button class="button" id="gallery-sync-account">同步账号</button>
             <button class="button" id="gallery-once" disabled>生成一次</button>
             <button class="button primary" id="gallery-start" disabled>开始循环</button>
             <button class="button primary" id="gallery-stop" disabled hidden>暂停</button>
@@ -99,7 +102,7 @@
             <button class="icon-button" id="close-settings" aria-label="关闭设置" autofocus>×</button>
           </div>
           <div id="drawer-run" class="row" hidden>
-            <span id="drawer-state"></span>
+            <div class="drawer-status"><b id="drawer-state"></b><span id="drawer-model"></span></div>
             <button class="button" id="drawer-stop" type="button">暂停</button>
           </div>
           <p class="field-note error" id="drawer-error" role="alert"></p>
@@ -117,10 +120,17 @@
             <section id="group-options-panel" class="combo-panel" role="tabpanel" aria-labelledby="group-options" tabindex="0">
               <div class="group-workspace-body">
                 <aside class="group-library" aria-labelledby="group-library-title">
-                  <div class="group-library-heading"><h3 id="group-library-title">循环组 <span id="group-count">0</span></h3><button class="button secondary" type="button" id="new-loop-group">＋ 新建</button></div>
+                  <div class="library-bar">
+                    <button id="group-picker" type="button" aria-expanded="false" aria-controls="group-catalog">
+                      <span id="group-library-title">编辑循环组</span><b id="editing-name"></b><span id="group-count"></span>
+                    </button>
+                    <button class="button secondary" type="button" id="new-loop-group">＋ 新建</button>
+                  </div>
+                  <div id="group-catalog" hidden>
                   <input id="group-search" type="search" placeholder="搜索组名或模型" aria-label="搜索组名或模型" autocomplete="off">
                   <p id="group-no-match" class="field-note" hidden>未找到匹配的组。</p>
                   <div id="loop-group-list" class="loop-group-list"></div>
+                  </div>
                 </aside>
                 <form id="loop-group-form" class="loop-group-editor settings-panel admin-settings">
                   <div class="group-editor-heading"><div><div class="eyebrow" id="group-editor-mode">新建</div><h3 id="group-editor-title">新建循环组</h3><p class="field-note" id="editing-note" hidden></p></div><label class="toggle-row group-enabled" for="loop-group-enabled"><span>启用此组</span><input type="checkbox" id="loop-group-enabled" role="switch" checked><span class="switch" aria-hidden="true"></span></label></div>
@@ -133,8 +143,10 @@
             <section id="prompt-panel" role="tabpanel" aria-labelledby="prompt-options" tabindex="0" hidden>
               <div class="group-workspace-body">
                 <aside class="group-library" aria-label="提示词预设">
-                  <div class="group-library-heading"><h3>提示词预设</h3><button class="button" type="button" id="new-prompt">＋ 新建</button></div>
-                  <div id="prompt-list"></div>
+                  <div class="library-bar">
+                    <select id="prompt-list" aria-label="编辑提示词预设"></select>
+                    <button class="button" type="button" id="new-prompt">＋ 新建</button>
+                  </div>
                 </aside>
                 <form id="admin-form" autocomplete="off" class="shared-settings">
                   <div class="prompt-tools">
@@ -158,6 +170,8 @@
                     <div class="form-row"><div><label for="timeout">请求超时 / 秒</label><input id="timeout" name="timeout_seconds" type="number" min="10" max="1800" step="1" aria-describedby="timeout-help" required></div><div><label for="max-tokens">输出 Token 上限</label><input id="max-tokens" name="max_output_tokens" type="number" min="1024" max="64000" step="1" required></div></div>
                     <p id="timeout-help" class="field-note">10–1800 秒</p>
                     <label for="retry-count">失败重试次数</label><input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required><p class="field-note">Token 上限仅适用于 API。</p>
+                    <h3 class="guest-permissions">访客权限</h3>
+                    <p class="field-note">开启后，访客可以提交自己的 API 配置。结果公开保留一小时。</p>
                     <label class="toggle-row" for="guest-enabled"><span><b>允许访客使用自己的接口生成</b></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
                 </div>
               </form>

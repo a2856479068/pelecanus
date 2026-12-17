@@ -18,10 +18,17 @@ function filterGroups() {
 }
 function chooseEditor(group) {
   if (groupBusy || (groupDirty && !confirm('放弃未保存的更改？'))) return;
+  closeGroupCatalog();
   editGroup(group);
   const target = $('loop-group-form').querySelector('input:not(:disabled):not([type=checkbox]),select:not(:disabled)') || $('add-group-pair');
   target?.focus({preventScroll:true});
-  if (matchMedia('(max-width:940px)').matches) $('loop-group-form').scrollIntoView({block:'start'});
+  $('group-options-panel').scrollTop = 0;
+}
+function closeGroupCatalog() {
+  $('group-catalog').hidden = true;
+  $('group-picker').setAttribute('aria-expanded','false');
+  $('group-search').value = '';
+  filterGroups();
 }
 document.getElementById('group-search').addEventListener('input', filterGroups);
 function markGroupDirty() {
@@ -150,14 +157,16 @@ function updateGroupSummary() {
   const unchanged = policy && saved && pairs.length === saved.members.length && saved.members.every((member, i) => samePair(member, pairs[i]));
   button.disabled = Boolean(frozen || !valid || unchanged);
   $('add-group-pair').disabled = Boolean(frozen || pairs.length >= 100);
-  $('new-loop-group').disabled = groupBusy;
+  $('new-loop-group').disabled = $('group-picker').disabled = groupBusy;
+  $('loop-group-form').classList.toggle('live-edit', Boolean(policy));
+  $('group-interval-help').textContent = policy && saved ? '每张完成后间隔 ' + saved.interval_seconds + ' 秒' : '每张完成后计时。';
 }
 function editGroup(group = null) {
   groupDirty = false;
   updateDrafts();
   editingGroup = group;
   editingGroupId = group?.id ?? null;
-  $('group-editor-title').textContent = group ? group.name : '新建循环组';
+  $('group-editor-title').textContent = $('editing-name').textContent = group ? group.name : '新建循环组';
   $('loop-group-name').value = group?.name || '';
   $('loop-group-enabled').checked = group?.enabled ?? true;
   $('loop-group-interval').value = group?.interval_seconds ?? 1800;
@@ -184,11 +193,11 @@ function markEditingGroup() {
   }
 }
 function renderGroups() {
-  $('group-count').textContent = loopGroups.length;
+  $('group-count').textContent = loopGroups.length + ' 组';
   $('loop-group-list').innerHTML = loopGroups.length ? loopGroups.map(group => {
     const current = group.id === config?.active_group_id;
     const unavailable = codexModels.length && group.members.some(pair => !codexCombinations.some(allowed => allowed.model === pair.model && allowed.effort === pair.effort));
-    return `<article class="loop-group-card" data-group-id="${group.id}"><div class="group-card-heading"><h3>${escapeHTML(group.name)}</h3><span class="badge ${current ? 'success' : 'neutral'}">${current ? '当前组' : group.enabled ? '已启用' : '已停用'}</span></div><p class="group-card-meta">${group.members.length} 个模型 · 每轮 ${group.members.reduce((sum, pair) => sum + (pair.repeat_count ?? 1), 0)} 次 · 间隔 ${group.interval_seconds ?? 1800} 秒</p><p class="group-card-models">${group.members.map(pair => `${escapeHTML(pair.model)} · ${escapeHTML(pair.effort)} ×${escapeHTML(pair.repeat_count ?? 1)}`).join('<br>')}</p>${unavailable ? '<p class="group-card-warning">部分模型在当前账号不可用，请编辑。</p>' : ''}<div class="action-buttons"><button class="button secondary" type="button" data-edit-group="${group.id}">编辑</button><button class="button secondary" type="button" data-toggle-group="${group.id}">${group.enabled ? '停用' : '启用'}</button><button class="button secondary delete-art-button" type="button" data-delete-group="${group.id}">删除组</button></div></article>`;
+    return `<article class="loop-group-card" data-group-id="${group.id}"><div class="group-card-heading"><h3>${escapeHTML(group.name)}</h3><span class="badge ${current ? 'success' : 'neutral'}">${current ? '当前组' : group.enabled ? '已启用' : '已停用'}</span></div><p class="group-card-meta">${group.members.length} 个模型 · 每轮 ${group.members.reduce((sum, pair) => sum + (pair.repeat_count ?? 1), 0)} 次 · 间隔 ${group.interval_seconds ?? 1800} 秒</p><p class="group-card-models">${group.members.map(pair => `${escapeHTML(pair.model)} · ${escapeHTML(pair.effort)} ×${escapeHTML(pair.repeat_count ?? 1)}`).join('<br>')}</p>${unavailable ? '<p class="group-card-warning">部分模型在当前账号不可用，请编辑。</p>' : ''}<div class="action-buttons"><button class="button secondary" type="button" data-edit-group="${group.id}">编辑</button><details class="group-menu"><summary class="button" aria-label="管理${escapeHTML(group.name)}">更多</summary><div class="action-buttons"><button class="button secondary" type="button" data-toggle-group="${group.id}">${group.enabled ? '停用' : '启用'}</button><button class="button secondary delete-art-button" type="button" data-delete-group="${group.id}">删除组</button></div></details></div></article>`;
   }).join('') : '<div class="group-list-empty"><b>还没有循环组</b><p>添加模型并保存即可。</p></div>';
   $('loop-group-list').querySelectorAll('button').forEach(button => { button.disabled = groupBusy; });
   markEditingGroup();

@@ -101,6 +101,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     assert.match(await gallery.locator('#gallery-group-hint').innerText(),/3 秒/);
 
     // Each group owns its interval; saving a group cannot touch the prompt or other group.
+    await admin.click('#group-picker');
     await admin.locator('[data-edit-group="1"]').click();
     assert.equal(await admin.locator('#loop-group-interval').inputValue(),'3');
     assert.equal(await admin.locator('[data-group-repeat]').inputValue(),'1','Existing members default to one');
@@ -113,6 +114,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await admin.locator('#group-result').filter({hasText:'12 秒'}).waitFor();
     assert.equal(groups[1].interval_seconds,45);
     assert.equal(groups[0].members[0].repeat_count,3);
+    await admin.click('#group-picker');
     await admin.locator('[data-edit-group="1"]').click();
     assert.equal(await admin.locator('[data-group-repeat]').inputValue(),'3','Editing preserves saved count');
     await gallery.locator('#gallery-group-hint').filter({hasText:'12 秒'}).waitFor();
@@ -129,6 +131,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await gallery.waitForFunction(()=>document.querySelector('#gallery-current-group').selectedOptions[0]?.textContent==='模型对比');
     assert.match(await gallery.locator('#frequency').innerText(),/45 秒/);
     await admin.locator('#group-options').click();
+    await admin.click('#group-picker');
     assert.match(await admin.locator('.loop-group-card').filter({hasText:'模型对比'}).innerText(),/当前组/);
     await admin.locator('#close-settings').click();
     await admin.locator('#gallery-current-group').selectOption('1');
@@ -141,6 +144,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await gallery.locator('#gallery-start').click();
     await admin.waitForFunction(()=>document.querySelector('#gallery-current-group').disabled);
     assert.equal(await gallery.locator('#gallery-current-group').isDisabled(),true);
+    await admin.click('#group-picker');
     await admin.locator('[data-edit-group="2"]').click();
     await admin.locator('[data-group-repeat]').last().fill('2');
     await admin.locator('#save-loop-group').click();
@@ -162,12 +166,14 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await admin.locator('#new-loop-group').click();
     assert.equal(await admin.locator('[data-group-repeat]').inputValue(),'1','New members default to one');
     await admin.locator('#loop-group-name').fill('单模型测试组');
+    await admin.click('#group-picker');
     await admin.locator('#group-search').fill('模型对比');
     assert.equal(await admin.locator('.loop-group-card:visible').count(),1);
     admin.once('dialog', dialog => dialog.dismiss());
     await admin.locator('[data-edit-group="2"]').click();
     assert.equal(await admin.locator('#loop-group-name').inputValue(),'单模型测试组','Dismiss preserves the draft');
     await admin.locator('#group-search').fill('');
+    await admin.click('#group-picker');
     await admin.locator('#loop-group-interval').fill('8');
     await admin.locator('[data-group-model]').selectOption('gpt-6-astra');
     await admin.locator('[data-group-effort]').selectOption('high');
@@ -209,6 +215,7 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
     await gallery.bringToFront();
     await gallery.locator('#gallery-testing-controls').first().screenshot({path:path.join(output,'public-controls.png')});
     await admin.bringToFront();
+    await admin.click('#group-picker');
     await admin.locator('[data-edit-group="2"]').click();
     assert.equal(await admin.locator('#gallery-current-group').inputValue(),'3','Editing another group does not select it to run');
     assert.equal(await admin.locator('.loop-group-card.is-editing').getAttribute('data-group-id'),'2');

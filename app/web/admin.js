@@ -94,11 +94,13 @@ function clearWorkspace() {
   PelicanPrompts.clear();
   $('request-form').reset();
   setSettingsMode('group-options');
-  $('drawer-state').textContent = $('drawer-error').textContent = '';
+  $('drawer-state').textContent = $('drawer-model').textContent = $('drawer-error').textContent = '';
   for (const pane of settingsPanel.querySelectorAll('[role="tabpanel"]')) pane.scrollTop = 0;
   updateDrafts();
   $('loop-group-form').reset();
-  $('group-search').value = '';
+  closeGroupCatalog();
+  $('editing-name').textContent = $('account-brief').textContent = '';
+  $('account-details').open = false;
   for (const id of ['loop-group-list','group-pair-list','editing-note','group-editor-title',
                     'gallery-account-status','settings-info','parameter-message','group-result','database-message']) {
     $(id).replaceChildren();
@@ -242,6 +244,7 @@ function setSettingsMode(selected) {
     $(tab.getAttribute('aria-controls')).hidden = !active;
     settingsPanel.querySelector('[data-for="' + tab.id + '"]').hidden = !active;
   }
+  if (selected !== 'group-options') closeGroupCatalog();
   if (selected === 'prompt-options' && config) void PelicanPrompts.open();
 }
 settingsTabs.forEach((tab, index) => {
@@ -262,10 +265,11 @@ function renderDrawerStatus() {
   const stop = $('gallery-stop');
   const run = state?.timeline.find(item => item.id === state.running);
   const label = $('gallery-test-state').textContent || (state?.settings.enabled ? '等待下一轮' : '已暂停');
-  $('drawer-run').hidden = stop.hidden && !state?.settings.pause_reason && PelicanLive.fresh();
+  $('drawer-run').hidden = stop.hidden && !label.includes('失败') && PelicanLive.fresh();
   $('drawer-stop').hidden = stop.hidden;
   $('drawer-stop').disabled = stop.disabled;
-  $('drawer-state').textContent = [label, run && (run.model + ' · ' + run.effort)].filter(Boolean).join('　');
+  $('drawer-state').textContent = label;
+  $('drawer-model').textContent = run ? run.model + ' · ' + run.effort : '';
 }
 $('drawer-stop').onclick = () => { if (!$('gallery-stop').disabled) void controlTesting('stop'); };
 
@@ -274,6 +278,7 @@ function closeSettings() {
   loadSettingsController?.abort();
   loadSettingsController = null;
   settingsLoading = false;
+  closeGroupCatalog();
   if (settingsPanel.open) settingsPanel.close();
   $('settings-toggle').setAttribute('aria-expanded','false');
   if (adminAuthenticated) $('settings-toggle').focus({preventScroll:true});
@@ -288,7 +293,17 @@ settingsPanel.onclick = event => {
   if (backdropPressed && outsideDrawer(event)) closeSettings();
   backdropPressed = false;
 };
-settingsPanel.oncancel = event => { event.preventDefault(); closeSettings(); };
+settingsPanel.oncancel = event => {
+  event.preventDefault();
+  const menu = settingsPanel.querySelector('.group-menu[open]');
+  if (menu) { menu.open = false; menu.querySelector('summary').focus(); return; }
+  if (!$('group-options-panel').hidden && !$('group-catalog').hidden) {
+    closeGroupCatalog();
+    $('group-picker').focus();
+    return;
+  }
+  closeSettings();
+};
 $('close-settings').onclick = closeSettings;
 $('settings-toggle').onclick = () => toggleSettings(!settingsPanel.open);
 $('retry-settings').onclick = () => toggleSettings(true);
@@ -297,6 +312,7 @@ async function toggleSettings(open) {
   if (!open) return closeSettings();
   if (!adminAuthenticated) return;
   if (!settingsPanel.open) {
+    $('account-details').open = false;
     settingsPanel.showModal();
     $('settings-toggle').setAttribute('aria-expanded','true');
     $('close-settings').focus({preventScroll:true});
@@ -447,6 +463,7 @@ $('loop-group-form').addEventListener('submit', event => {
     const groups = await api('/api/admin/groups');
     if (version !== sessionVersion) return;
     loopGroups = groups;
+    closeGroupCatalog();
     editGroup(saved);
     $('group-result').textContent = live ? '待执行项已保存，当前任务不受影响。'
       : `${saved.name} 已保存 · 间隔 ${PelicanLive.interval(saved.interval_seconds)}`;

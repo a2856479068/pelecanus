@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
       await page.goto(origin);
       await page.click('#settings-toggle');
       await page.click('#prompt-options');
-      await page.waitForSelector('#prompt-list button');
+      await page.waitForSelector('#prompt-list:enabled');
     };
     await showEditor(a);
     await showEditor(b);
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     await q('settings-toggle').click();
     await b.click('#prompt-options');
     await q('task-prompt-editor').fill('未保存的草稿');
-    await b.locator('#prompt-list button').filter({hasText:title}).click();
+    await b.locator('#prompt-list').selectOption('2');
     await b.fill('#task-prompt-editor','其他页面保存');
     await b.click('#admin-save');
     await q('save-message').filter({hasText:'草稿已保留'}).waitFor();
@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1', 
     await q('reset-prompt').click();
     await q('save-message').filter({hasText:'已恢复默认'}).waitFor();
     assert.equal(await q('task-prompt-editor').inputValue(),original);
-    await a.locator('#prompt-list button').filter({hasText:title}).click();
+    await a.locator('#prompt-list').selectOption('2');
     a.once('dialog', d => d.accept());
     await q('delete-prompt').click();
     await q('save-message').filter({hasText:'已删除'}).waitFor();

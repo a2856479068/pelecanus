@@ -4,13 +4,15 @@
   background:linear-gradient(110deg,#193e35,#235345);color:white;border-radius:16px;
   padding:16px 24px 12px;box-shadow:0 4px 12px #13372d0c;
 }
-.summary {display:grid;grid-template-columns:minmax(220px,1fr) minmax(535px,1.6fr);align-items:center;gap:24px}
+.summary {display:grid;grid-template-columns:minmax(0,1fr) minmax(535px,1.6fr);align-items:center;gap:24px}
 .monitor-label,.stats article>span,.model-info p,.timeline-axis,.legend,.schedule-row,#monitor-more p {
   font-size:12px;color:#d0e4db;line-height:18px;
 }
 #plan-state {display:inline-flex;align-items:center;margin-left:6px;padding:1px 8px;color:#fff1ca;background:#ffffff18;border-radius:9px}
 .model-info {min-width:0;display:flex;flex-direction:column;gap:3px}
-.group-line {display:flex;align-items:center;gap:4px;min-width:0}
+.group-line {display:flex;align-items:center;gap:6px;min-width:0}
+#queue-status {flex:none;font-size:12px;color:#c9dfd6;white-space:nowrap}
+#queue-status:not([hidden])::before {content:"· ";margin-right:2px}
 .authenticated #model-title {display:none}
 #gallery-current-group {min-width:0;width:auto;max-width:74%;color:white;background:#ffffff0d;border-color:#ffffff59;font-size:18px;font-weight:600;min-height:40px;padding:6px 9px;text-overflow:ellipsis}
 #gallery-current-group:disabled {opacity:1;border-color:transparent;padding-left:0;background:none}
@@ -29,7 +31,7 @@
 .model-info p,.model-info h2,.card-group,.card-body h3 {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stats {display:grid;grid-template-columns:1.25fr 1fr .85fr 1.3fr}
 .stats article {padding-left:clamp(18px,2.5vw,40px);border-left:1px solid #ffffff30}
-.stats strong {display:block;font-size:26px;line-height:36px;font-weight:600;letter-spacing:-.025em}
+.stats strong {display:block;font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.025em}
 .stats small {font-size:14px;margin-left:4px;font-weight:500}
 #rate {color:#aff3cc}
 #countdown {font-size:22px}
@@ -63,7 +65,13 @@
 .schedule-row {border-top:1px solid #ffffff26;margin-bottom:12px;padding-top:10px}
 .schedule-row b {font-weight:500;color:white}
 #frequency {margin-left:auto}
-#queue-status,#monitor-more {margin-top:12px}
+#monitor-more {margin-top:12px}
+#time-navigation {display:none;margin-top:10px;gap:6px}
+.monitor-panel:has(#monitor-more:not([hidden])) #time-navigation {display:flex}
+#time-navigation select {min-width:0;flex:1 1 200px}
+#time-navigation button {min-height:40px}
+#time-navigation :is(#slot-prev,#slot-next,#slot-latest) {background:transparent;border-color:#ffffff60;color:white}
+#time-navigation :is(#slot-prev,#slot-next,#slot-latest):hover:not(:disabled) {background:#ffffff18}
 #monitor-more p {margin-top:10px}
 #slot-picker {max-width:360px;color:var(--ink)}
 #slot-open {background:#aff3cc;color:var(--primary)}
@@ -159,7 +167,7 @@
   .card-actions .dropdown [data-menu] .button {font-size:12px;padding-inline:6px}
 }
 @container artwork (width < 324px) {.gallery {grid-template-columns:minmax(0,1fr)}}
-@media(max-width:870px) {
+@media(max-width:959px) {
   .summary {grid-template-columns:minmax(0,1fr);gap:12px}
   .stats article {padding-left:14px}
   .stats article:first-child {border:0;padding:0}
@@ -170,7 +178,7 @@
 @media(max-width:600px) {
   .monitor-panel {padding:11px 14px;border-radius:12px}
   .model-info {gap:4px}
-  .group-line {justify-content:space-between}
+  .group-line {justify-content:space-between;gap:3px}
   #gallery-current-group {font-size:16px;min-height:44px;max-width:70%}
   .model-info h2 {font-size:17px;margin:0}
   #plan-state {font-size:12px}
@@ -191,14 +199,39 @@
   .history-view .monitor-panel:has(#monitor-more[hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 6px}
   .history-view .monitor-panel:has(#monitor-more[hidden]) .summary {display:contents}
   .history-view .monitor-panel:has(#monitor-more[hidden]) .stats {display:none}
-  .history-view #gallery-group-hint {display:none}
+  .history-view #gallery-group-hint:not(.upgrade-needed) {display:none}
   .history-view .model-info {grid-template-columns:minmax(0,1fr)}
   .history-view #queue-status {grid-column:1/-1}
-  .timeline button {height:18px}
+  .model-info #gallery-group-hint.upgrade-needed {grid-column:1/-1;color:#ffdfa5}
+  .timeline {margin-bottom:0}
   .schedule-row {display:flex;gap:8px}
   .schedule-row #frequency {display:inline;margin:0}
-  #monitor-more .tools {display:grid;grid-template-columns:1fr 1fr}
-  #slot-picker {grid-column:1/-1;max-width:none}
+  #time-navigation {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin-top:6px}
+  #time-navigation select {font-size:14px;padding:6px;max-width:none;text-overflow:ellipsis}
+  #time-navigation .button {font-size:13px;min-height:44px;padding-inline:9px}
+  #time-navigation :is(#slot-prev,#slot-next) {font-size:0;gap:0;width:44px}
+  #time-navigation #slot-prev::before {content:"‹";font-size:22px}
+  #time-navigation #slot-next::before {content:"›";font-size:22px}
+  .monitor-panel #time-navigation {grid-template-columns:44px minmax(0,1fr) 44px auto}
+  #slot-prev {grid-row:1;grid-column:1}
+  #slot-picker {grid-row:1;grid-column:2}
+  #slot-next {grid-row:1;grid-column:3}
+  #slot-open {grid-row:1;grid-column:4;font-size:0;gap:0}
+  #slot-open::after {content:"查看";font-size:13px}
+  #slot-latest {grid-column:1/-1}
+  .monitor-panel:has(#monitor-more[hidden]) :is(#slot-latest,.stats,.timeline-axis,.legend) {display:none}
+  .monitor-panel:has(#monitor-more:not([hidden])) #time-navigation {display:grid}
+  .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3 {position:static;clip-path:none;width:auto;height:auto}
+  .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3::after {content:" · 每格 30 分钟";color:#c9dfd6;font-size:11px;font-weight:400}
+  .monitor-panel:has(#monitor-more[hidden]) .model-info p {display:none}
+  .monitor-panel:has(#monitor-more[hidden]) #gallery-group-hint:not(.upgrade-needed) {display:none}
+  .monitor-panel:has(#monitor-more[hidden]) .model-info {grid-template-columns:minmax(0,1fr)}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) #time-navigation {display:none}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) #queue-status {display:none}
+  .monitor-panel:has(#monitor-more:not([hidden])) .stats {grid-template-columns:1fr 1fr;gap:8px}
+  .monitor-panel:has(#monitor-more:not([hidden])) .stats article {border:0;padding:0}
+  #gallery-current-group {flex:1}
+  .monitor-panel .timeline button {height:14px}
   .summary {gap:6px}
   .gallery-cleanup {align-items:start;flex-direction:column}
   #detail-dialog {width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0}

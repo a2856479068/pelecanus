@@ -290,9 +290,15 @@ function renderTestingControls() {
   const reason = automatic ? '' : pause?.includes('失败') ? pause : needsGroup ? '请先设置循环组' : needsAccount ? '请先同步账号' : '已就绪';
   const status = $('gallery-account-status');
   const feedback = $('gallery-test-state');
+  const accountError = status.classList.contains('error');
+  const brief = adminAuthenticated ? automatic || accountSyncing ? '同步中' : accountError ? '同步异常'
+    : codexModels.length ? codexModels.length + ' 个模型' : state?.account_sync_required ? '未同步' : '账号' : '';
+  if ($('account-brief').textContent !== brief) $('account-brief').textContent = brief;
+  $('account-details').classList.toggle('error', accountError);
+  if (!adminAuthenticated) $('account-details').open = false;
   feedback.textContent = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'
     : state.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}`
-    : state.settings.enabled ? '等待下一轮' : status.textContent && !pause?.includes('失败') ? '' : reason;
+    : state.settings.enabled ? '等待下一轮' : reason;
   feedback.classList.toggle('error', Boolean(!active && pause?.includes('失败')));
   const select = $('gallery-current-group'), groups = state?.groups || [];
   const signature = JSON.stringify(groups);
@@ -306,6 +312,7 @@ function renderTestingControls() {
   }
   select.value = String(state?.settings.active_group_id ?? '');
   select.disabled = !adminAuthenticated || offline || !state?.settings.group_schedule_version || Boolean(active) || state?.stopping || testingBusy || groupSelecting;
+  $('gallery-group-hint').classList.toggle('upgrade-needed', !state?.settings.group_schedule_version);
   $('gallery-group-hint').textContent = !state?.settings.group_schedule_version ? '请重启程序'
     : state?.settings.active_group_name ? `间隔 ${PelicanLive.interval(state.settings.interval_seconds).split('（')[0]}`
     : '请先设置循环组';
@@ -407,6 +414,7 @@ function renderState() {
   const queued = state.queued_nodes || [];
   const queueStatus = $('queue-status');
   queueStatus.hidden = !(state.queued_runs ?? queued.length);
+  queueStatus.title = queued.join(' / ');
   queueStatus.textContent = !queueStatus.hidden ? `排队 ${state.queued_runs ?? queued.length} 项` : '';
   $('frequency').textContent = `间隔 ${PelicanLive.interval(config.interval_seconds)}`;
   $('plan-state').textContent = state.stopping ? '暂停中' : state.running || state.preparing ? '生成中' : config.enabled ? '循环中' : '已暂停';
