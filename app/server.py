@@ -2310,7 +2310,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not match[2]:
                         return self.send(monitor.serialize(row, detail=True, include_account=self.authorized()))
             return self.send({"error": "未找到记录"}, status=404)
-        files = {"/": "index.html", "/admin": "admin.html", "/admin/": "admin.html", "/admin/records": "records.html", "/admin/records/": "records.html", "/admin.js": "admin.js", "/groups.js": "groups.js", "/records.js": "records.js", "/privacy.js": "privacy.js", "/live.js": "live.js", "/previews.js": "previews.js", "/gif-export.js": "gif-export.js", "/app.js": "app.js", "/gallery.js": "gallery.js", "/style.css": "style.css", "/ui.css": "ui.css", "/ui.js": "ui.js", "/gallery.css": "gallery.css", "/favicon.svg": "favicon.svg"}
+        files = {"/": "index.html", "/admin": "admin.html", "/admin/": "admin.html", "/admin/records": "records.html", "/admin/records/": "records.html", "/admin.js": "admin.js", "/groups.js": "groups.js", "/prompts.js": "prompts.js", "/records.js": "records.js", "/privacy.js": "privacy.js", "/live.js": "live.js", "/previews.js": "previews.js", "/gif-export.js": "gif-export.js", "/app.js": "app.js", "/gallery.js": "gallery.js", "/style.css": "style.css", "/ui.css": "ui.css", "/ui.js": "ui.js", "/gallery.css": "gallery.css", "/favicon.svg": "favicon.svg"}
         name = files.get(url.path)
         if name:
             types = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}
@@ -2332,7 +2332,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "不接受跨站请求"}, status=403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16384:
+            # A JSON surrogate pair may take 12 bytes per Unicode character.
+            limit = 49152 if self.path.startswith("/api/admin/prompts") else 16384
+            if not 0 < length <= limit:
                 raise ValueError("请求大小无效")
             values = json.loads(self.rfile.read(length))
             if not isinstance(values, dict):

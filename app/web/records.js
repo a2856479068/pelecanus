@@ -15,7 +15,7 @@ window.PelicanRecords = (() => {
   const dateTime = value => PelicanLive.date(value);
   function historyQuery(page = historyPage) {
     return new URLSearchParams({page, status:$('history-status').value, account:$('history-account').value,
-      model:$('history-model').value, group:$('history-group').value, period:$('history-period').value, favorite:$('history-favorite').value, search:$('history-search').value.trim()});
+      model:$('history-model').value, group:$('history-group').value, prompt:$('history-prompt').value, period:$('history-period').value, favorite:$('history-favorite').value, search:$('history-search').value.trim()});
   }
   function historyMessage(text, error = false) {
     $('history-message').textContent = text;
@@ -77,6 +77,7 @@ window.PelicanRecords = (() => {
         const provider = run.protocol === 'codex' ? '本机 Codex' : run.protocol === 'responses' ? 'Responses' : 'Chat Completions';
         const source = ({manual:'手动测试', scheduled:'定时测试', retry:'失败重试'})[run.source] || '历史记录';
         const group = escapeHTML(run.group_name || '历史配置');
+        const prompt = escapeHTML(run.prompt_name || '历史提示词');
         const identity = escapeHTML(account);
         const favorite = !inProgress ? `<button class="button favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" aria-label="${run.favorite ? '取消收藏' : '收藏'}记录 #${run.id}">${run.favorite ? '★' : '☆'}</button>` : '';
         const actions = inProgress ? '' : `<details class="dropdown">
@@ -91,7 +92,7 @@ window.PelicanRecords = (() => {
           <td class="record-id"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td>
           <td class="record-owner">${identity}${current ? '<small>已同步账号</small>' : ''}</td>
           <td class="record-model"><b>${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
-          <td class="record-source">${group}<small>${source} · ${escapeHTML(run.node_name || '历史节点')}</small></td>
+          <td class="record-source">${group}<small>提示词 · ${prompt}</small><small>${source} · ${escapeHTML(run.node_name || '历史节点')}</small></td>
           <td class="record-result"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span>
             <small data-history-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>
             ${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}
@@ -102,7 +103,7 @@ window.PelicanRecords = (() => {
             ${favorite}${actions}
             <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">详情</button>
           </div>
-          <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
+          <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>提示词 · ${prompt}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
         </tr>`;
       }).join('')}</tbody></table>` : '<div class="history-empty">没有符合筛选条件的生成记录。</div>';
     }
@@ -121,6 +122,7 @@ window.PelicanRecords = (() => {
       historyPage = fresh.page; historyPages = fresh.pages; historyTotal = fresh.total;
       historyOptions('history-account', [{value:'all',label:'全部账号'}, ...fresh.accounts.map(account => ({value:account.value,label:`${account.label}（${account.count} 条）`})), {value:'unknown',label:'账号未记录'}, {value:'api',label:'API 节点'}]);
       historyOptions('history-model', [{value:'all',label:'全部模型'}, ...fresh.models.map(model => ({value:model,label:model}))]);
+      historyOptions('history-prompt', [{value:'',label:'全部提示词'}, ...(fresh.prompts || []).map(name => ({value:name,label:name}))]);
       historyOptions('history-group', [{value:'all',label:'全部循环组'}, {value:'single',label:'未分组的历史记录'}, ...fresh.groups.map(group => ({value:group,label:group}))]);
       runHistory.filter(run => run.favorite || ['running','queued'].includes(run.status)).forEach(run => selectedHistory.delete(run.id));
       PelicanUI.renderFilters();
@@ -155,7 +157,7 @@ window.PelicanRecords = (() => {
     historyMessage('');
     refreshRuns(1).catch(error => historyMessage(error.message, true));
   }
-  ['history-status','history-account','history-model','history-group','history-period','history-favorite'].forEach(id => $(id).addEventListener('change', applyHistoryFilters));
+  ['history-status','history-account','history-model','history-group','history-prompt','history-period','history-favorite'].forEach(id => $(id).addEventListener('change', applyHistoryFilters));
   $('history-search').addEventListener('input', () => {
     clearTimeout(historySearchTimer);
     historySequence++;

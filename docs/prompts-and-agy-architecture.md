@@ -111,8 +111,8 @@ ALTER TABLE node_groups ADD COLUMN prompt_id INTEGER REFERENCES prompt_presets(i
    - 全局切换 `active_prompt_id` **无需暂停循环组**。已提交运行的任务在 `INSERT INTO runs` 瞬间已将 `prompt`、`prompt_id`、`prompt_name` 固化到行记录与线程局部变量；新提示词仅作用于下一次定时触发或手动“生成一次”。
    - `Monitor.start_run` 重新上锁后校验节点、循环组和取消状态，直接采用此时的最新预设快照。仅切换或编辑提示词不会触发配置变更异常，也不会消耗队列次数。手动重试作为新请求读取当前预设。
 2. **向后兼容双写**：
-   - 切换 `active_prompt_id` 或保存当前激活预设正文时，在同一 SQLite 事务内同步写回 `settings.task_prompt`，使 `/api/state`、访客生成（`prepare_guest`）及旧测试夹具零改动兼容。
-   - 请求参数和预设分开提交。旧 HTTP 接口仅在单个未编辑的初始内置预设上接受一次无版本的正文写入，之后返回 409 提示刷新。内部 `Monitor.save` 在锁内同步更新正文。按 ID 编辑、删除、重置均须提交 `revision`，过期写入返回 409，保留草稿供复制或重载。
+   - 切换 `active_prompt_id` 或保存当前激活预设正文时，在同一 SQLite 事务内同步写回 `settings.task_prompt`，使 `/api/state`、访客生成（`prepare_guest`）及内部设置读取保持兼容。
+   - 请求参数和预设分开提交。旧 HTTP 接口仅在从未创建其他预设、内置预设也未编辑时允许无版本变更正文。其余无版本正文变更返回 409 提示刷新。内部 `Monitor.save` 在锁内同步更新正文。按 ID 编辑、删除、重置均须提交 `revision`，过期写入返回 409，保留草稿供复制或重载。
 3. **内置与激活态保护**：
    - `is_builtin = 1` 的内置预设允许修改正文，但**禁止删除**，并提供 `reset` 接口一键恢复出厂 `PROMPT`。
    - 当前处于 `active_prompt_id` 激活状态的预设**禁止直接删除**，须先切换到其他预设后再删除；历史 `runs.prompt_id` 通过 `ON DELETE SET NULL` 自动解绑，同时保留当时固化的 `runs.prompt_name` 与 `runs.prompt`。
@@ -131,10 +131,12 @@ ALTER TABLE node_groups ADD COLUMN prompt_id INTEGER REFERENCES prompt_presets(i
 
 画廊按请求时的名称分组，管理记录支持 `prompt` 按快照名称精确筛选，`search` 包含预设名。`历史提示词` 保留给无名称的旧记录。改名或删除后仍能查询历史名称。同名快照归为一组。
 
+创建、更新、切换和重置返回变更后的完整预设。名称禁止控制字符，首尾空白去除后判重。正文原样保存。预设写入的 JSON 上限为 48 KiB，允许 4000 个字符全部编码为转义代理对。
+
 ### 3.4 单页工作区前端交互（`app/web/prompts.js`）
 
 - **首页控制栏一键切换**：在 `#gallery-testing-controls`（或概览区运行组下拉框旁）放置 `#gallery-current-prompt` 选择器，管理员/本机个人模式下无需展开设置即可一键切换，切换后通过 `operationMessage` 提示 `已切换提示词为「xxx」（下次生成生效）`。
-- **设置面板预设工作台**：在“设置 → 提示词与参数”页签顶部增加预设列表条与操作按钮（`＋ 新建`、`复制副本`、`设为当前`、`恢复默认` / `删除`），保留 `1–4000` 字数实时计数与 `promptDirty` 未保存草稿拦截（收起设置面板保留草稿，切换编辑项前若 `promptDirty` 则确认提示）。
+- **设置面板预设工作台**：在“设置 → 提示词与参数”页签顶部增加预设列表条与操作按钮（`＋ 新建`、`复制副本`、`设为当前`、`恢复默认` / `删除`），保留 `1–4000` 字数实时计数与 独立的未保存草稿拦截（收起设置面板保留草稿，切换编辑项前如有未保存更改则确认提示）。
 - **画廊与详情溯源**：作品详情弹窗（`#detail-dialog`）元信息栏展示 `提示词：{prompt_name || '历史提示词'}`；画廊分组选择器（`#group-filter`）新增 `按提示词分组`（`group_by = 'prompt'`）。
 
 ---
@@ -253,7 +255,7 @@ CREATE TABLE IF NOT EXISTS cli_sync (
 ### 阶段一：提示词预设管理与快速切换
 1. 新增 `app/prompt_store.py` 与 `app/web/prompts.js`，完成 `prompt_presets` 迁移、API 接线、控制栏快速切换器、预设管理面板与画廊按提示词分组。
 2. 仅放行本阶段文件并更新两套 Docker 构建。检查预设表重复迁移与回滚、切换不丢队列、跨标签保存冲突、删除后溯源、管理权限和草稿退出清除。
-3. 通过预设集成测试和浏览器双标签页测试验证完整交互。`test_live_sync.cjs` 仅验证通用同步机制。
+3. 通过 `tests/test_prompt_presets.py` 和 `tests/test_prompt_presets.cjs` 的隔离服务与双标签页测试验证完整交互。`test_live_sync.cjs` 仅验证通用同步机制。
 
 ### 阶段二及以后（暂缓）
 

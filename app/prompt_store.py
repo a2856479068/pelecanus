@@ -87,7 +87,7 @@ def save_legacy(db, config, *, http):
     if config["task_prompt"] == row["content"]:
         return
     if http and (not row["is_builtin"] or row["revision"] != 1
-                 or db.execute("SELECT count(*) FROM prompt_presets").fetchone()[0] != 1):
+                 or db.execute("SELECT seq FROM sqlite_sequence WHERE name='prompt_presets'").fetchone()[0] != 1):
         raise PromptConflict("请刷新页面，在提示词预设中保存正文")
     db.execute("UPDATE prompt_presets SET content=?,updated=?,revision=revision+1 WHERE id=?",
                (config["task_prompt"], time.time(), active))

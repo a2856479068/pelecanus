@@ -89,13 +89,14 @@ function clearWorkspace() {
   codexModels = []; codexCombinations = []; loopGroups = []; codexFingerprint = '';
   config = null;
   $('admin-content').hidden = true;
-  $('admin-form').reset();
-  $('admin-form').querySelector('details').open = false;
+  PelicanPrompts.clear();
+  $('request-form').reset();
+  $('request-form').querySelector('details').open = false;
   setSettingsMode(false);
   $('loop-group-form').reset();
   $('group-search').value = '';
   for (const id of ['loop-group-list','group-pair-list','editing-note','group-editor-title',
-                    'gallery-account-status','settings-info','save-message','group-result','database-message']) {
+                    'gallery-account-status','settings-info','parameter-message','group-result','database-message']) {
     $(id).replaceChildren();
   }
   void toggleSettings(false);
@@ -202,7 +203,6 @@ addEventListener('pelican-account-changed', () => {
 function showSettings(values) {
   config = values;
   if (formDirty) return;
-  $('task-prompt-editor').value = config.task_prompt || '';
   $('timeout').value = config.timeout_seconds;
   $('retry-count').value = config.retry_count;
   $('max-tokens').value = config.max_output_tokens;
@@ -213,7 +213,8 @@ function setSettingsMode(prompt) {
   $('group-options').setAttribute('aria-pressed', String(!prompt));
   $('prompt-options').setAttribute('aria-pressed', String(prompt));
   $('group-options-panel').hidden = prompt;
-  $('admin-form').hidden = !prompt;
+  $('prompt-panel').hidden = !prompt;
+  if (prompt) PelicanPrompts.open();
 }
 $('group-options').onclick = () => setSettingsMode(false);
 $('prompt-options').onclick = () => setSettingsMode(true);
@@ -224,6 +225,7 @@ async function toggleSettings(open) {
   if (!open || !adminAuthenticated) return;
   if (matchMedia('(max-width:940px)').matches) $('gallery-testing-controls').scrollIntoView({block:'start'});
   void refreshCodex();
+  if (!$('prompt-panel').hidden) PelicanPrompts.open();
   if (config || settingsLoading) return;
   const version = sessionVersion;
   settingsLoading = true;
@@ -271,9 +273,6 @@ function updateSettings(value) {
   const changed = value.settings.active_group_id !== config.active_group_id;
   const versionChanged = config.group_schedule_version !== value.settings.group_schedule_version;
   Object.assign(config, value.settings);
-  if (!formDirty && !saving && value.task_prompt != null && config.task_prompt !== value.task_prompt) {
-    config.task_prompt = $('task-prompt-editor').value = value.task_prompt;
-  }
   if (versionChanged) updateGroupSummary();
   if (value.groups && (changed || JSON.stringify(value.groups) !== JSON.stringify(loopGroups))) {
     loopGroups = value.groups;
@@ -283,30 +282,30 @@ function updateSettings(value) {
   }
 }
 
-$('admin-form').oninput = () => {
+$('request-form').oninput = () => {
   formDirty = true;
   draftVersion++;
-  $('save-message').textContent = '未保存';
+  $('parameter-message').textContent = '未保存';
 };
-$('admin-form').onsubmit = async event => {
+$('request-form').onsubmit = async event => {
   event.preventDefault();
   if (saving || !adminAuthenticated) return;
-  const values = {task_prompt:$('task-prompt-editor').value, retry_count:Number($('retry-count').value),
+  const values = {retry_count:Number($('retry-count').value),
     timeout_seconds:Number($('timeout').value), max_output_tokens:Number($('max-tokens').value), guest_enabled:$('guest-enabled').checked};
   const version = sessionVersion;
   const draft = draftVersion;
-  saving = $('admin-save').disabled = true;
-  $('save-message').textContent = '正在保存…';
+  saving = $('save-parameters').disabled = true;
+  $('parameter-message').textContent = '正在保存…';
   try {
     const saved = await api('/api/admin/settings',values);
     if (version !== sessionVersion) return;
     if (draft === draftVersion) {
       formDirty = false;
       showSettings(saved);
-      $('save-message').textContent = '已保存';
+      $('parameter-message').textContent = '已保存';
     }
-  } catch (error) { if (version === sessionVersion) $('save-message').textContent = error.message; }
-  finally { saving = $('admin-save').disabled = false; }
+  } catch (error) { if (version === sessionVersion) $('parameter-message').textContent = error.message; }
+  finally { saving = $('save-parameters').disabled = false; }
 };
 async function groupAction(fn) {
   if (groupBusy) return;

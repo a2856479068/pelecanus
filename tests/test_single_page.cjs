@@ -25,6 +25,7 @@ const origin = 'http://pelican.test';
     const settings = {protocol:'codex',model:'demo',effort:'low',enabled:false,guest_enabled:false,task_prompt:'样例',
       active_group_id:1,active_group_name:group.name,group_ready:true,group_requires_codex:true,group_schedule_version:2,
       timeout_seconds:60,max_output_tokens:16000,retry_count:0,interval_seconds:600};
+    const prompt = {id:1, name:'内置', is_builtin:true, active:true, content:settings.task_prompt, revision:1};
     const started = Date.now()/1000 - 35;
     const run = {id:71,started,finished:started+20,status:'success',protocol:'codex',model:'demo',effort:'low',
       group_id:1,group_name:group.name,source:'manual',has_html:true,has_svg:false};
@@ -49,6 +50,7 @@ const origin = 'http://pelican.test';
       if (key==='/api/auth/logout') { authenticated=false; return send({ok:true}); }
       const item = {...run, favorite:hasFavorite, ...(authenticated ? {account_label:'测试身份'} : {})};
       if (key==='/api/state') return send({server_time:Date.now()/1000,settings,authenticated,personal_mode:personalMode,account_sync_required:true,
+        ...(authenticated ? {active_prompt_id:1,prompts:[{id:1,name:prompt.name,revision:prompt.revision}]} : {}),
         page_presence_required:true,page_presence_transport:'stream',groups:[group],task_prompt:settings.task_prompt,
         stats:{total:1,success:1,errors:0,completed:1,rate:100},timeline:[item],queued_nodes:[]});
       if (key==='/api/runs') return send({items:[item],page:1,pages:1,total:1,...(authenticated?{accounts:[]}:{})});
@@ -61,6 +63,14 @@ const origin = 'http://pelican.test';
       }
       if (req.method()==='GET') privateReads.push(key);
       if (key==='/api/admin/codex/account') return send({logged_in:false,error_code:'not_synced'});
+      if (key==='/api/admin/prompts') return send([prompt]);
+      if (key==='/api/admin/prompts/1') {
+        const data=req.postDataJSON();
+        assert.equal(data.revision,prompt.revision);
+        settings.task_prompt=prompt.content=data.content;
+        prompt.revision++;
+        return send(prompt);
+      }
       if (key==='/api/admin/settings') {
         if (req.method()==='POST') Object.assign(settings,req.postDataJSON());
         return send(settings);
@@ -144,7 +154,7 @@ const origin = 'http://pelican.test';
     assert.equal(await q('[data-select-run="71"]').isChecked(),false);
     assert.equal(connections.length,1,'switching sections keeps the same live channel');
     assert.deepEqual(documents,['/']);
-    assert.deepEqual(writes,['/api/auth/setup','/api/auth/login','/api/admin/settings','/api/admin/runs/71/favorite']);
+    assert.deepEqual(writes,['/api/auth/setup','/api/auth/login','/api/admin/prompts/1','/api/admin/runs/71/favorite']);
 
     delay=true;
     const read=page.waitForRequest(r=>r.url().includes('/api/admin/runs?'));

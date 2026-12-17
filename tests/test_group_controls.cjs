@@ -40,8 +40,10 @@ const output = path.join(process.env.PELICAN_TEST_OUTPUT || fs.mkdtempSync(path.
       if (req.method()==='POST') mutations.push(url.pathname);
       if (url.pathname==='/api/auth/status') return reply({authenticated:true,configured:true});
       if (url.pathname==='/api/state') return reply({server_time:Date.now()/1000,authenticated:true,account_sync_required:false,
+        active_prompt_id:1,prompts:[{id:1,name:'内置',revision:1}],
         settings:config,groups,task_prompt:config.task_prompt,stats:{total:0,success:0,completed:0,errors:0,rate:null},
         timeline:[],running,preparing,stopping,queued_nodes:[]});
+      if (url.pathname==='/api/admin/prompts') return reply([{id:1,name:'内置',active:true,is_builtin:true,content:config.task_prompt,revision:1}]);
       if (url.pathname==='/api/admin/settings') {
         if (req.method()==='POST') Object.assign(config,req.postDataJSON());
         return reply(config);

@@ -178,7 +178,45 @@
 .settings-header {padding:14px 18px;border-bottom:1px solid var(--line)}
 #settings-info:not(:empty) {padding:18px}
 #admin-content {overflow:hidden;border-radius:0 0 12px 12px}
-#admin-form .row {margin-top:18px}
+#request-form .row {margin-top:18px}
+#request-form {padding-block:0;border-top:1px solid var(--line)}
+#request-form .admin-advanced {margin:0;border:0}
+#request-form summary {padding-block:14px}
+.prompt-switch {display:flex;align-items:center;gap:10px;flex:0 1 280px;min-width:178px;white-space:nowrap}
+.prompt-switch select {min-width:0;margin:0;font-weight:550;text-overflow:ellipsis}
+.run-feedback {flex:1}
+#prompt-list {display:grid;gap:6px;max-height:410px;overflow:auto;padding:3px}
+#prompt-list button {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:10px 12px;border:1px solid transparent;border-radius:8px;text-align:left;overflow-wrap:anywhere
+}
+#prompt-list button:hover {background:var(--bg);border-color:var(--line)}
+#prompt-list button span {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#prompt-list button[aria-pressed=true] {background:var(--mint);color:var(--primary);border-color:var(--green);font-weight:650}
+#prompt-list small {color:var(--green);font-size:12px;white-space:nowrap}
+#prompt-panel .shared-settings {min-width:0}
+#prompt-name:read-only {background:var(--bg);color:var(--muted)}
+.prompt-tools,.prompt-caption {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.prompt-tools {margin-bottom:14px}
+.prompt-tools h3 {font-size:17px;margin-right:auto}
+.prompt-caption {margin-top:14px;justify-content:space-between}
+#prompt-length {font:12px var(--mono);color:var(--muted)}
+.prompt-savebar {margin:16px 0 0;justify-content:flex-end}
+#save-message {margin-right:auto}
+#save-message.error,#prompt-length.error {color:var(--red)}
+#parameter-message {font-size:13px;color:var(--green)}
+#current-prompt-name {margin-left:6px;font-weight:400;overflow-wrap:anywhere}
+@media(max-width:990px) {
+  .prompt-switch {min-width:0;max-width:100%}
+  #prompt-list {max-height:160px;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+}
+@media(max-width:600px) {
+  #prompt-panel .button,#prompt-list button,.prompt-switch select {min-height:44px}
+  .prompt-tools h3,.prompt-savebar p:not(:empty) {flex-basis:100%}
+  #prompt-panel .button {font-size:13px;padding-inline:10px}
+  #prompt-list {max-height:148px}
+  .prompt-switch {font-size:13px}
+}
 #save-message {font-size:13px;color:var(--green)}
 #settings-panel .eyebrow {letter-spacing:0;font-family:inherit;font-weight:500}
 #workspace {min-width:0;margin-top:22px}
