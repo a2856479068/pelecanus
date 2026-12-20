@@ -32,7 +32,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r app\requirements.txt
 ```
 
-之后双击 `start.bat` 即可启动；也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。本机服务启动成功后会使用默认浏览器自动打开公开画廊 <http://127.0.0.1:18765/>，直接运行 `app/server.py` 也一样；启动失败或重复启动不会弹出页面。使用默认本机地址时，打开首页即可使用全部管理功能，无需设置网页密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
+之后双击 `start.bat` 即可启动，也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。使用默认本机地址时，打开首页即可使用全部管理功能，无需设置网页密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
+
+本机启动时先尝试绑定 `127.0.0.1:18765`。如果首选端口被占用或被 Windows 保留，系统会分配一个可用端口。控制台会显示本次实际的画廊和管理地址，浏览器在服务就绪后自动打开画廊。直接运行 `app/server.py` 也一样。启动失败或同一数据目录已有实例运行时，不会再打开页面。
 
 Windows 可运行 `build-exe.ps1` 构建单文件 `dist/PelicanWatch.exe`，程序图标使用网站鹈鹕 SVG favicon 对应的多尺寸 ICO。需要先安装 PyInstaller（`python -m pip install pyinstaller`），并单独安装、登录 Codex CLI；EXE 不包含 Codex CLI、登录凭据、数据库或图片。把 EXE 放在项目的 `dist` 目录运行时，会沿用 `app/data/monitor.sqlite3` 中的管理员密码和节点配置。EXE 单独放到其他目录时，数据存于 `%LOCALAPPDATA%\PelicanWatch\data`；默认本机模式无需网页密码。运行后会打开浏览器，控制台窗口关闭即停止服务。
 
@@ -209,7 +211,7 @@ python -m pip install -r requirements.txt  # 当前无第三方运行依赖
 python server.py
 ```
 
-访问 <http://127.0.0.1:18765/>，直接[配置循环组](#配置循环组)。本地数据默认写入 `app/data/`。
+访问控制台显示的画廊地址（默认 <http://127.0.0.1:18765/>），直接[配置循环组](#配置循环组)。本地数据默认写入 `app/data/`。
 
 ## 可选 GIF 导出依赖
 
@@ -226,7 +228,7 @@ Windows 可直接使用已安装的 Edge / Chrome；其他环境运行 `python -
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | 监听地址；容器内为 `0.0.0.0` |
-| `PORT` | `18765`（容器内 `8765`） | 服务端口 |
+| `PORT` | `18765`（容器内 `8765`） | 监听 `127.0.0.1` 或 `localhost` 时为首选端口，无法绑定时自动换用系统分配的端口。设为 `0` 可直接让系统分配。其他监听地址及默认容器部署不会自动换端口 |
 | `PELICAN_OPEN_BROWSER` | `1` | 本机监听 `127.0.0.1` / `localhost` 时启动后自动打开公开页；直接运行 `app/server.py` 时设为 `0` 可关闭，`start.bat` / `start.ps1` 会按本地启动约定强制启用 |
 | `DATA_DIR` | `app/data`（容器内 `/data`） | 数据库与实例锁目录 |
 | `ADMIN_TOKEN` | 空 | 本机留空默认免登录。设为非空时启用网页密码，已有密码不会被覆盖。非本机部署首次启动必须设置 |
