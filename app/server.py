@@ -19,14 +19,14 @@ import ssl
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from http.cookies import CookieError, SimpleCookie
 from html.parser import HTMLParser
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
-from local_runtime import lock_file
+from local_runtime import ThreadingHTTPServer, announce_server, lock_file
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
@@ -2526,7 +2526,7 @@ def open_public_page(host, port):
 
 def main():
     os.umask(0o077)
-    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "18765"))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT") or "18765")
     token = os.environ.get("ADMIN_TOKEN", "")
     directory = Path(os.environ.get("DATA_DIR", str(ROOT / "data")))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -2546,7 +2546,7 @@ def main():
     server = ThreadingHTTPServer((host, port), Handler)
     server.monitor = monitor
     threading.Thread(target=monitor.scheduler, daemon=True).start()
-    print(f"Pelican Watch: http://{host}:{port}", flush=True)
+    announce_server(host, port, server.server_port)
     # PID 1 不执行信号的默认处置，不接管 SIGTERM 就只能等平台宽限期结束后被 SIGKILL。
     # 转成 KeyboardInterrupt 交给下面现成的退出路径；注意不能在这里调 server.shutdown()，
     # 它必须由 serve_forever 之外的线程调用，从主线程调会死锁。
