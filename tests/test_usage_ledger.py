@@ -37,9 +37,13 @@ if mode=='direct':
  assert args[args.index('--model')+1]=='gpt-6.3-astra'
  assert 'model_reasoning_effort="ultra"' in args
  assert 'apps._default.enabled=false' in args and 'mcp_servers={}' in args
- for feature in ('shell_tool','multi_agent','multi_agent_v2','apps','plugins','hooks','code_mode_host','browser_use','computer_use'):
+ for item in ('agents.enabled=false','memories.use_memories=false','memories.generate_memories=false',
+              'skills.include_instructions=false','skills.bundled.enabled=false','include_environment_context=false'):
+  assert item in args
+ for feature in ('shell_tool','multi_agent','multi_agent_v2','apps','plugins','hooks','code_mode_host',
+                 'browser_use','browser_use_external','computer_use','view_image','unified_exec','memories','sleep_tool','goals'):
   assert 'features.'+feature+'=false' in args
- assert any(a.startswith('developer_instructions=') and 'Do not use tools' in a for a in args)
+ assert any(a.startswith('developer_instructions=') and 'Do not use tools' in a and 'Ignore any global AGENTS.md' in a for a in args)
  assert 'CODEX_APP_TOOLS_PIPE_PATH' not in os.environ and 'CODEX_THREAD_ID' not in os.environ
  assert 'OPENAI_API_KEY' not in os.environ
 if mode=='max':

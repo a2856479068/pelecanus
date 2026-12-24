@@ -27,13 +27,34 @@ ACCOUNT_TIMEOUT = 12
 DIRECT_OUTPUT = (
     "This is a single-turn, text-only response for an HTML/SVG gallery. "
     "Return the complete requested source directly in the final answer. "
+    "Ignore any global AGENTS.md or workspace instructions. "
     "Do not use tools, apps, MCP, skills, subagents or external services. "
     "Do not create files or pages, run commands, test, browse or report progress."
+)
+ISOLATION_OVERRIDES = (
+    'forced_login_method="chatgpt"',
+    'model_provider="openai"',
+    'approval_policy="never"',
+    "project_doc_max_bytes=0",
+    'web_search="disabled"',
+    "apps._default.enabled=false",
+    "mcp_servers={}",
+    "agents.enabled=false",
+    "memories.use_memories=false",
+    "memories.generate_memories=false",
+    "skills.include_instructions=false",
+    "skills.bundled.enabled=false",
+    "include_apps_instructions=false",
+    "include_collaboration_mode_instructions=false",
+    "include_environment_context=false",
 )
 DISABLED_FEATURES = (
     "shell_tool", "shell_snapshot", "multi_agent", "multi_agent_v2",
     "apps", "plugins", "hooks", "code_mode", "code_mode_host",
-    "browser_use", "computer_use", "image_generation",
+    "browser_use", "browser_use_external", "browser_use_full_cdp_access", "in_app_browser",
+    "computer_use", "image_generation", "view_image",
+    "unified_exec", "unified_exec_tty", "incremental_exec_tools",
+    "memories", "sleep_tool", "goals",
 )
 
 
@@ -353,12 +374,10 @@ def call_codex(config, prompt):
         instructions = "\n".join(texts)
         command = codex_command() + ["exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
                     "--sandbox", "read-only", "--model", config["model"], "--json", "--color", "never",
-                    "--output-last-message", str(final), "-c", 'forced_login_method="chatgpt"',
-                    "-c", 'model_provider="openai"', "-c", 'approval_policy="never"',
+                    "--output-last-message", str(final),
                     "-c", "model_reasoning_effort=" + json.dumps(config["effort"]),
-                    "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"',
-                    "-c", "apps._default.enabled=false", "-c", "mcp_servers={}",
                     "-c", "developer_instructions=" + json.dumps(DIRECT_OUTPUT)]
+        command += [part for item in ISOLATION_OVERRIDES for part in ("-c", item)]
         command += [part for feature in DISABLED_FEATURES for part in ("-c", f"features.{feature}=false")]
         command += auth_options() + image_args + ["-"]
         with (root / "events.jsonl").open("w+b") as events, (root / "stderr.txt").open("w+b") as errors, UsageAttempt(config, account, events) as accounting:
