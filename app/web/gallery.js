@@ -69,6 +69,20 @@ function showSlot(start, group) {
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
 }
 
+function probeLine(probe, detail = false) {
+  if (!adminAuthenticated || !probe) return '';
+  const labels = {pending:'检测中…', ok:'正常', degraded:'疑似降智', error:'检测异常'};
+  const status = Object.hasOwn(labels, probe.overall) ? probe.overall : 'error';
+  const format = value => Number.isFinite(value) ? (Number.isInteger(value) ? value.toFixed(1) : String(value)) : '—';
+  const title = 'gpt-6.3-astra · low · ' + (probe.summary || labels[status]);
+  const conclusion = detail && probe.summary ? probe.summary : labels[status];
+  return `<div class="probe-slot"><div class="probe-line ${status}" title="${escapeHTML(title)}">
+    <span>top_p</span>
+    <span class="probe-values"><span>文本 <b>${format(probe.text_top_p)}</b></span><span>音频 <b>${format(probe.audio_top_p)}</b></span></span>
+    <strong>${escapeHTML(conclusion)}</strong>
+  </div>${detail ? '<small>探针模型 gpt-6.3-astra · low</small>' : ''}</div>`;
+}
+
 function renderGallery() {
   const visible = records;
   records.filter(run => !selectableRun(run)).forEach(run => selectedRuns.delete(run.id));
@@ -108,6 +122,7 @@ function renderGallery() {
         <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
         ${r.status === 'error' && r.error ? `<p class="card-error" title="${escapeHTML(r.error)}">${escapeHTML(r.error)}</p>` : ''}
         ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}${r.prompt_name ? ' · ' + escapeHTML(r.prompt_name) : ''}</p>` : ''}
+        ${probeLine(r.probe)}
         <div class="card-actions">${favoriteButton(r)}
           ${downloads ? `<details class="dropdown"><summary class="button">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
           ${more}

@@ -216,6 +216,8 @@ function showSettings(values) {
   $('retry-count').value = config.retry_count;
   $('max-tokens').value = config.max_output_tokens;
   $('guest-enabled').checked = config.guest_enabled;
+  $('probe-options').hidden = !config.probe_available;
+  $('probe-enabled').checked = Boolean(config.probe_enabled);
 }
 
 const settingsPanel = $('settings-panel');
@@ -391,6 +393,7 @@ function updateSettings(value) {
   const changed = value.settings.active_group_id !== config.active_group_id;
   const versionChanged = config.group_schedule_version !== value.settings.group_schedule_version;
   Object.assign(config, value.settings);
+  if (!formDirty && !saving && config.probe_available) $('probe-enabled').checked = config.probe_enabled;
   const progressKey = JSON.stringify(value.group_edit || null);
   if (versionChanged || progressKey !== groupEditKey) {
     groupEditKey = progressKey;
@@ -416,6 +419,7 @@ $('request-form').onsubmit = async event => {
   if (saving || !adminAuthenticated) return;
   const values = {retry_count:Number($('retry-count').value),
     timeout_seconds:Number($('timeout').value), max_output_tokens:Number($('max-tokens').value), guest_enabled:$('guest-enabled').checked};
+  if (config.probe_available) values.probe_enabled = $('probe-enabled').checked;
   const version = sessionVersion;
   const draft = draftVersion;
   saving = $('save-parameters').disabled = true;

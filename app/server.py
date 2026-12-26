@@ -2031,6 +2031,8 @@ class Monitor:
         metrics = self.stats(now)
         settings = self.settings(public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
+        if include_prompts and settings["probe_available"]:
+            public["probe_enabled"] = settings["probe_enabled"]
         with self.lock:
             queued_counts = Counter(self.scheduled_queue)
             queued_ids = list(queued_counts)

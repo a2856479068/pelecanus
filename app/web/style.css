@@ -24,6 +24,23 @@
 .live-edit #group-editor-title {display:none}
 .live-edit .group-models {margin-top:12px;padding-top:12px}
 .guest-permissions {margin-top:24px;border-top:1px solid var(--line);padding-top:20px}
+#probe-options {margin-top:20px}
+#probe-options .field-note {margin:0;line-height:1.65}
+.probe-slot {container-type:inline-size;color:var(--muted);font-size:12px;line-height:18px}
+.card-body .probe-slot {border-top:1px solid var(--line);padding-top:8px;margin-top:5px}
+#detail-body .probe-slot {margin:12px 0}
+#detail-body .probe-slot small {font-size:12px}
+.probe-line,.probe-values {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px}
+.probe-line {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.probe-values b {color:#233b34}
+.probe-line strong {color:var(--green)}
+.card-body .probe-line strong {margin-left:auto}
+.probe-line.pending strong {color:var(--info)}
+.probe-line.error strong {color:var(--red)}
+.probe-line.degraded strong {color:#855900}
+@container (width < 230px) {
+  .probe-values {order:3;flex-basis:100%;justify-content:space-between;gap:2px 6px}
+}
 .loop-group-card,.group-list-empty {min-width:0;border:1px solid var(--line);padding:12px;background:white;border-radius:10px}
 .loop-group-card.is-editing {background:#f1f9f4;border-color:#84b69d;box-shadow:inset 3px 0 #26705a}
 .group-card-heading {align-items:flex-start;gap:6px}

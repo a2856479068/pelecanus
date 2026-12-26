@@ -23,6 +23,7 @@ const origin = 'http://pelican.test';
     let delay = false;
     const group = {id:1,name:'测试组',enabled:true,interval_seconds:600,members:[{model:'demo',effort:'low'}]};
     const settings = {protocol:'codex',model:'demo',effort:'low',enabled:false,guest_enabled:false,task_prompt:'样例',
+      probe_available:true,probe_enabled:true,
       active_group_id:1,active_group_name:group.name,group_ready:true,group_requires_codex:true,group_schedule_version:2,
       timeout_seconds:60,max_output_tokens:16000,retry_count:0,interval_seconds:600};
     const prompt = {id:1, name:'内置', is_builtin:true, active:true, content:settings.task_prompt, revision:1};
@@ -48,7 +49,8 @@ const origin = 'http://pelican.test';
       if (key==='/api/auth/setup') { configured=true; return send({configured}); }
       if (key==='/api/auth/login') { authenticated=true;return send({ok:true}); }
       if (key==='/api/auth/logout') { authenticated=false; return send({ok:true}); }
-      const item = {...run, favorite:hasFavorite, ...(authenticated ? {account_label:'测试身份'} : {})};
+      const item = {...run, favorite:hasFavorite, ...(authenticated ? {account_label:'测试身份',
+        probe:{overall:'degraded',text_top_p:1,audio_top_p:0.98,summary:'疑似降智：top_p 偏离 1.0 (1.0 / 0.98)'}} : {})};
       if (key==='/api/state') return send({server_time:Date.now()/1000,settings,authenticated,personal_mode:personalMode,account_sync_required:true,
         ...(authenticated ? {active_prompt_id:1,prompts:[{id:1,name:prompt.name,revision:prompt.revision}]} : {}),
         page_presence_required:true,page_presence_transport:'stream',groups:[group],task_prompt:settings.task_prompt,
@@ -146,6 +148,7 @@ const origin = 'http://pelican.test';
     await tap('#history-batch');
     await tap('[data-history-detail="71"]');
     await wait('#detail-dialog[open] iframe');
+    assert.match(await q('#detail-body .probe-line').innerText(), /偏离 1\.0/);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.historyDetail),'71');
     await q('#history-search').fill('demo');
@@ -160,6 +163,12 @@ const origin = 'http://pelican.test';
     await tap('#admin-save');
     await q('#save-message').filter({hasText:'已保存'}).waitFor();
     assert.equal(settings.task_prompt,'草稿');
+    await tap('#request-options');
+    assert.equal(await q('#probe-enabled').isChecked(),true);
+    await tap('label[for="probe-enabled"]');
+    await tap('#save-parameters');
+    await q('#parameter-message').filter({hasText:'已保存'}).waitFor();
+    assert.equal(settings.probe_enabled,false);
     await tap('#close-settings');
     await tap('#show-history');
     assert.equal(await q('#history-search').inputValue(),'demo');
@@ -171,7 +180,9 @@ const origin = 'http://pelican.test';
     assert.equal(await q('[data-select-run="71"]').isChecked(),false);
     assert.equal(connections.length,1,'switching sections keeps the same live channel');
     assert.deepEqual(documents,['/']);
-    assert.deepEqual(writes,['/api/auth/setup','/api/auth/login','/api/admin/prompts/1','/api/admin/runs/71/favorite']);
+    assert.deepEqual(writes,['/api/auth/setup','/api/auth/login','/api/admin/prompts/1','/api/admin/settings','/api/admin/runs/71/favorite']);
+    const probe = await q('#gallery .probe-line').innerText();
+    assert.ok(probe.includes('1.0') && probe.includes('0.98') && probe.includes('疑似降智'));
 
     delay=true;
     const read=page.waitForRequest(r=>r.url().includes('/api/admin/runs?'));
@@ -186,6 +197,7 @@ const origin = 'http://pelican.test';
     assert.equal(await q('#show-history').isVisible(),false);
     assert.equal(await q('#task-prompt-editor').inputValue(),'');
     assert.equal(await q('#gallery').innerText().then(t=>t.includes('测试身份')),false);
+    assert.equal(await page.locator('#gallery .probe-line').count(),0);
     assert.deepEqual(documents,['/']);
     await page.goto(origin+'/admin/records');
     await wait('#auth-dialog[open]');

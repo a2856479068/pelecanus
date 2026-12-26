@@ -181,6 +181,14 @@
                   <label for="retry-count">失败重试次数</label>
                   <input id="retry-count" name="retry_count" type="number" min="0" max="5" step="1" required aria-describedby="retry-help">
                   <p id="retry-help" class="field-note">0–5 次，设为 0 不重试</p>
+                  <div id="probe-options" hidden>
+                    <label class="toggle-row" for="probe-enabled">
+                      <b>每张作品完成后检测 top_p</b>
+                      <input type="checkbox" id="probe-enabled" role="switch" aria-describedby="probe-help">
+                      <span class="switch" aria-hidden="true"></span>
+                    </label>
+                    <p class="field-note" id="probe-help">使用本机 Codex 登录，每张作品额外发送一次文本请求和一次内置音频请求，消耗账号额度。固定使用 gpt-6.3-astra · low，不上传作品。关闭后保留已有结果。</p>
+                  </div>
                     <h3 class="guest-permissions">访客权限</h3>
                     <p class="field-note">开启后，访客可以提交自己的 API 配置。结果公开保留一小时。</p>
                     <label class="toggle-row" for="guest-enabled"><span><b>允许访客使用自己的接口生成</b></span><input type="checkbox" id="guest-enabled" role="switch"><span class="switch" aria-hidden="true"></span></label>
