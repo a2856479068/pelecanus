@@ -17,6 +17,11 @@
 !/app/group_schedule.py
 !/app/run_queries.py
 !/app/codex_runner.py
+!/app/codex_probe.py
+!/app/probe_assets/
+/app/probe_assets/*
+!/app/probe_assets/roots.pem.gz
+!/app/probe_assets/NOTICES.txt
 !/app/codex_sync.py
 !/app/usage_ledger.py
 !/app/local_runtime.py

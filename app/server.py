@@ -25,6 +25,7 @@ from html.parser import HTMLParser
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
+import codex_probe
 import group_schedule
 import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
@@ -42,6 +43,7 @@ SESSION_COOKIE = "pelican_session"
 MAX_STREAM_RESPONSE = 16 * 1024 * 1024
 PROMPT = "创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，不能调用skills，不能网络检索，不能调用子智能体，直接生成"
 DEFAULTS = dict(base_url="codex://local", model="gpt-6-luna",
+                probe_enabled=True,
                 effort="low", protocol="codex", api_key="", enabled=False, next_run=None,
                 interval_seconds=1800, task_prompt=PROMPT, active_prompt_id=None, timeout_seconds=600, max_output_tokens=16000, guest_enabled=False, retry_count=0, schedule_mode="groups", active_group_id=None, pause_reason="", consecutive_failures=0)
 CONSECUTIVE_FAILURE_LIMIT = 2
@@ -199,7 +201,7 @@ def validate_settings(values, old):
         raise ValueError("思考强度或接口协议不正确")
     if any(ord(c) < 32 or ord(c) > 126 for c in new["api_key"]):
         raise ValueError("API Key 格式不正确")
-    for key in ("enabled", "guest_enabled"):
+    for key in ("enabled", "guest_enabled", "probe_enabled"):
         if key in values:
             if not isinstance(values[key], bool):
                 raise ValueError("配置值必须为布尔值")
@@ -671,7 +673,7 @@ class Monitor:
     PAGE_CLOSE_GRACE = 8
     PAGE_STREAM_INTERVAL = 10
 
-    def __init__(self, directory, model_call=call_model):
+    def __init__(self, directory, model_call=call_model, *, probe_call=None):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = directory / "monitor.sqlite3"
@@ -679,6 +681,7 @@ class Monitor:
         self.lock = threading.RLock()
         self.account_sync_lock = threading.Lock()
         self.stopped = threading.Event()
+        self.probes = codex_probe.ArtworkProbes(self, probe_call)
         self.guest_queue = queue.Queue(maxsize=20)
         # 定时检测队列：每个周期收集一次已启用节点，严格串行执行，避免同时消耗多个上游额度。
         self.schedule_round = group_schedule.Round()
@@ -757,6 +760,7 @@ class Monitor:
                 self.fail_guest(result, "服务重启，访客任务已中断，请重新提交")
                 db.execute("UPDATE guest_results SET created=?,result=? WHERE id=?", (time.time(), json.dumps(result), row["id"]))
             columns = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+            self.probes.install(db, columns)
             if "favorite" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1))")
             if "test_version" not in columns:
@@ -933,6 +937,7 @@ class Monitor:
             with self.db() as db:
                 hint = '重新打开后会自动同步' if self.account_sync.readers else '请手动同步账号后再开始'
                 self._invalidate_account(db, reason + '，' + hint)
+                self.probes.cancel(db)
             self.page_watch_deadline = None
 
     def shutdown(self):
@@ -1042,6 +1047,7 @@ class Monitor:
             if group:
                 config['interval_seconds'] = group['interval_seconds']
         if public:
+            config["probe_available"] = self.probes.call is not None
             key = config.pop("api_key")
             config["has_key"] = config["protocol"] == "codex" or bool(key)
             config["api_key_masked"] = "使用本机登录" if config["protocol"] == "codex" else mask(key) if key else "尚未配置"
@@ -1300,6 +1306,8 @@ class Monitor:
             with self.db() as db:
                 if "task_prompt" in values:
                     prompt_store.save_legacy(db, config, http=http)
+                if not config["probe_enabled"]:
+                    self.probes.cancel(db)
                 if config['enabled'] and not previous['enabled']:
                     config.update(consecutive_failures=0, pause_reason='')
                 if config["enabled"]:
@@ -1490,6 +1498,7 @@ class Monitor:
             config['interval_seconds'] = group['interval_seconds']
         config["next_run"] = finished + config["interval_seconds"] if config["enabled"] else None
         self.store_settings(db, config)
+        return config
 
     def _pause_for_account(self, db, message):
         config = normalized_settings(json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0]))
@@ -1546,7 +1555,10 @@ class Monitor:
             self._record_schedule_outcome(db, run, result['status'])
             if result.get('account_failure'):
                 self._pause_for_account(db, result['error'])
-            self._schedule_after_finish(db, result["finished"])
+            current = self._schedule_after_finish(db, result["finished"])
+            if (self.probes.call is not None and current["probe_enabled"] and result["status"] == "success"
+                    and (result["svg"] or extract_html(result["output"]))):
+                self.probes.enqueue(db, run_id)
 
     def prepare_guest(self, values):
         if values.get("protocol") not in ("responses", "chat"):
@@ -1962,6 +1974,9 @@ class Monitor:
     def serialize(row, detail=False, include_account=False):
         result = dict(row)
         result["favorite"] = bool(result.get("favorite", False))
+        measurement = result.pop("codex_probe", None)
+        if include_account and measurement:
+            result["probe"] = codex_probe.decode(measurement)
         if not include_account:
             result.pop("account_fingerprint", None)
             result.pop("account_label", None)
@@ -2471,7 +2486,8 @@ def main():
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     # ponytail: one process owns scheduling; use a distributed lease before running multiple replicas.
     instance_lock = acquire_instance_lock(directory)
-    monitor = Monitor(directory)
+    local_probe = codex_probe.run if host in ("127.0.0.1", "localhost") else None
+    monitor = Monitor(directory, probe_call=local_probe)
     if token and not monitor.password_configured():
         # 只在初始化时校验；已设过密码的实例继续忽略 ADMIN_TOKEN，改坏了也不至于起不来。
         if not 6 <= len(token) <= 256:

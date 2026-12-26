@@ -3,6 +3,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY server.py prompt_store.py group_schedule.py run_queries.py codex_runner.py codex_sync.py usage_ledger.py local_runtime.py gif_export.py requirements-gif.txt ./
+COPY codex_probe.py ./
+COPY probe_assets ./probe_assets
 COPY web ./web
 RUN useradd --system --uid 10001 monitor && mkdir /data && chown monitor:monitor /data
 USER monitor

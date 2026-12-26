@@ -13,6 +13,8 @@ COPY app/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/server.py app/prompt_store.py app/group_schedule.py app/run_queries.py app/codex_runner.py app/codex_sync.py app/usage_ledger.py app/local_runtime.py app/gif_export.py app/requirements-gif.txt app/entrypoint.py ./
+COPY app/codex_probe.py ./
+COPY app/probe_assets ./probe_assets
 COPY app/web ./web
 
 # 显式建组：useradd 只认 --uid，组号会另外分配（10001 超出系统组区间，实际会落到 101），

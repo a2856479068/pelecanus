@@ -8,7 +8,7 @@ a = Analysis(
     [str(APP / "windows_entrypoint.py")],
     pathex=[str(APP)],
     binaries=[],
-    datas=[(str(APP / "web"), "web")],
+    datas=[(str(APP / "web"), "web"), (str(APP / "probe_assets"), "probe_assets")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
