@@ -127,12 +127,26 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.match(await page.locator('#gallery').innerText(),/#1/);
     assert.match(await page.locator('#selected-run-count').innerText(),/已选 0 项/);
     assert.equal(cleanupCalls,1);
-    await page.click('.monitor-toggle');
-    assert.equal(await page.innerText('#probe-rate'),'—');
+    const probeRate=page.locator('#probe-summary-rate');
+    assert.equal(await page.isVisible('#monitor-more'),false);
+    assert.equal(await probeRate.innerText(),'—');
+    assert.equal(await page.locator('#probe-rate-meter').evaluate(el=>el.style.width),'0%');
     probe={ok:2,degraded:1,error:1,pending:0,rate:66.7};
     runs.unshift(makeRun(5));
     await page.evaluate(()=>PelicanLive.invalidate(false));
+    await probeRate.filter({hasText:'66.7%'}).waitFor();
+    assert.equal(await page.locator('#probe-rate-meter').evaluate(el=>el.style.width),'66.7%');
+    for (const width of [1440,960,601,390,320]) {
+      await page.setViewportSize({width,height:844});
+      const success=await page.locator('#rate').boundingBox(), normal=await probeRate.boundingBox();
+      assert.ok(success && normal && success.y===normal.y && normal.x>=success.x+success.width-1,
+        'Both rates share a row with details collapsed at '+width);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.setViewportSize({width:1440,height:1000});
+    await page.click('.monitor-toggle');
     await page.locator('#probe-rate').filter({hasText:'66.7%'}).waitFor();
+    assert.equal(await probeRate.textContent(),await page.textContent('#probe-rate'));
     assert.deepEqual(await page.locator('#probe-counts dd').allTextContents(),['2','1','1','0']);
     await page.locator('[data-select-run="5"]').check();
     await page.click('#show-history');
@@ -176,6 +190,8 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     assert.equal(await page.locator('#gallery-testing-controls').isVisible(),false);
     assert.equal(await clear.isVisible(),false);
     assert.equal(await page.locator('#probe-stats').isVisible(),false);
+    assert.equal(await probeRate.isVisible(),false);
+    assert.equal(await probeRate.textContent(),'—');
     assert.equal(await page.locator('#probe-counts').textContent(),'');
     assert.deepEqual(errors,[]);
     console.log('PASS: public sync, cancel/retry, failure, no scanning, admin sync, cross-account cleanup, refresh, auth and mobile layout.');

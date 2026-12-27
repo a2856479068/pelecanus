@@ -30,10 +30,14 @@
 .model-info h2 {font-size:21px;margin:4px 0}
 .model-info p,.model-info h2,.card-group,.card-body h3 {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stats {display:grid;grid-template-columns:1.25fr 1fr .85fr 1.3fr}
+.stats:has(#probe-summary:not([hidden])) {grid-template-columns:1.15fr 1.3fr .95fr .75fr 1.25fr}
 .stats article {padding-left:clamp(18px,2.5vw,40px);border-left:1px solid #ffffff30}
+@media(min-width:960px) {
+  .stats:has(#probe-summary:not([hidden])) article {padding-left:clamp(14px,1.5vw,28px)}
+}
 .stats strong {display:block;font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.025em}
 .stats small {font-size:14px;margin-left:4px;font-weight:500}
-#rate {color:#aff3cc}
+#rate,#probe-summary-rate {color:#aff3cc}
 #countdown {font-size:22px}
 .meter {width:72%;margin-top:3px;height:3px;background:#ffffff21}
 .meter i {display:block;height:100%;background:#94dcb9}
@@ -207,7 +211,7 @@
   .history-view .monitor-panel:has(#monitor-more[hidden]) .timeline-head {grid-area:1/2}
   .history-view .monitor-panel:has(#monitor-more[hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 6px}
   .history-view .monitor-panel:has(#monitor-more[hidden]) .summary {display:contents}
-  .history-view .monitor-panel:has(#monitor-more[hidden]) .stats {display:none}
+  .history-view .monitor-panel:has(#monitor-more[hidden]) .stats {grid-column:1/-1}
   .history-view #gallery-group-hint:not(.upgrade-needed) {display:none}
   .history-view .model-info {grid-template-columns:minmax(0,1fr)}
   .history-view #queue-status {grid-column:1/-1}
@@ -228,7 +232,7 @@
   #slot-open {grid-row:1;grid-column:4;gap:0}
   #slot-open span {display:none}
   #slot-latest {grid-column:1/-1}
-  .monitor-panel:has(#monitor-more[hidden]) :is(#slot-latest,.stats,.timeline-axis,.legend) {display:none}
+  .monitor-panel:has(#monitor-more[hidden]) :is(#slot-latest,.stats:has(#probe-summary[hidden]),#probe-summary ~ article,.timeline-axis,.legend) {display:none}
   .monitor-panel:has(#monitor-more:not([hidden])) #time-navigation {display:grid}
   .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3 {position:static;clip-path:none;width:auto;height:auto}
   .monitor-panel:has(#monitor-more[hidden]) .timeline-head h3::after {content:" · 每格 30 分钟";color:#c9dfd6;font-size:12px;font-weight:400}
@@ -237,7 +241,10 @@
   .monitor-panel:has(#monitor-more[hidden]) .model-info {grid-template-columns:minmax(0,1fr)}
   .history-view .monitor-panel:has(#monitor-more[hidden]) #time-navigation {display:none}
   .history-view .monitor-panel:has(#monitor-more[hidden]) #queue-status {display:none}
-  .monitor-panel:has(#monitor-more:not([hidden])) .stats {grid-template-columns:1fr 1fr;gap:8px}
+  .stats {grid-template-columns:1fr 1fr;gap:8px}
+  .stats:has(#probe-summary:not([hidden])) {grid-template-columns:repeat(6,minmax(0,1fr))}
+  .stats:has(#probe-summary:not([hidden])) article {grid-column:span 3}
+  .stats #probe-summary:not([hidden]) ~ article {grid-column:span 2}
   .monitor-panel:has(#monitor-more:not([hidden])) .stats article {border:0;padding:0}
   #gallery-current-group {flex:1}
   .monitor-panel .timeline button {height:14px}

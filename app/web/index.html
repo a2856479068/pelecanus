@@ -54,6 +54,10 @@
           </div>
           <div class="stats" aria-label="最近24小时统计">
             <article><span>成功率 · 24h</span><strong id="rate">—</strong><div class="meter"><i id="rate-meter"></i></div></article>
+            <article class="managed" id="probe-summary" title="仅统计正常和疑似降智的检测结果" hidden>
+              <span>top_p 正常率 · 24h</span><strong id="probe-summary-rate">—</strong>
+              <div class="meter"><i id="probe-rate-meter"></i></div>
+            </article>
             <article><span>请求总数</span><strong id="total">—</strong></article>
             <article><span>失败</span><strong id="errors">—</strong></article>
             <article><span>下次生成</span><strong id="countdown">待同步</strong></article>

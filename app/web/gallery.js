@@ -75,9 +75,12 @@ function renderProbeStats(probe, enabled) {
   const visible = probe && (enabled || Object.keys(probeLabels).some(key => probe[key] > 0));
   const signature = visible ? JSON.stringify(probe) : '';
   if (panel.dataset.signature === signature) return;
-  panel.hidden = !visible;
+  panel.hidden = $('probe-summary').hidden = !visible;
   panel.dataset.signature = signature;
-  $('probe-rate').textContent = visible && Number.isFinite(probe.rate) ? probe.rate + '%' : '—';
+  const rate = visible && Number.isFinite(probe.rate) ? probe.rate : null;
+  $('probe-summary-rate').innerHTML = rate === null ? '—' : `${rate}<small>%</small>`;
+  $('probe-rate-meter').style.width = `${rate ?? 0}%`;
+  $('probe-rate').textContent = rate === null ? '—' : rate + '%';
   $('probe-counts').innerHTML = visible ? Object.entries(probeLabels).map(([key, label]) =>
     `<div><dt>${label}</dt><dd>${Number(probe[key] || 0)}</dd></div>`).join('') : '';
 }
