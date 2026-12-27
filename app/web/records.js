@@ -259,7 +259,8 @@ window.PelicanRecords = (() => {
     if (!adminAuthenticated || $('records-content').hidden || historyLoading || historySelecting || busy) return;
     refreshRuns().catch(error => historyMessage(error.message, true));
   }
-  function changed() {
+  function changed(removedIds = []) {
+    for (const id of removedIds) selectedHistory.delete(id);
     liveSignature = '';
     open();
   }

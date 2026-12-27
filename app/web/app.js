@@ -110,6 +110,9 @@ function renderAuthState() {
   $('account-filter').closest('label').hidden = !adminAuthenticated;
   if (!adminAuthenticated) {
     accountSyncController?.abort();
+    renderProbeStats();
+    $('cleanup-notice').textContent = '';
+    $('maintenance-notice').textContent = '';
     $('gallery-account-status').textContent = '';
     if ($('account-filter').value !== 'all') selectedRuns.clear();
     $('account-filter').replaceChildren(new Option('全部账号', 'all'));
@@ -220,8 +223,10 @@ async function confirmDelete(event) {
 function selectableRun(run) { return !run.favorite && run.status !== 'running' && run.status !== 'queued'; }
 function updateSelectionControls() {
   $('batch-mode').disabled = selectionBusy || deleteBusy;
-  $('cleanup-empty-runs').hidden = !adminAuthenticated;
-  $('cleanup-empty-runs').disabled = deleteBusy || selectionBusy || favoriteBusy.size > 0;
+  for (const button of cleanupButtons) {
+    button.hidden = !adminAuthenticated;
+    button.disabled = deleteBusy || selectionBusy || favoriteBusy.size > 0;
+  }
   document.querySelectorAll('.gallery-filters select').forEach(select => select.disabled = polling || deleteBusy || selectionBusy);
   const available = records.filter(selectableRun);
   const selectedHere = available.filter(run => selectedRuns.has(run.id)).length;
@@ -325,37 +330,6 @@ function renderTestingControls() {
   select.title = active || state?.stopping ? '暂停后可切组' : state?.settings.active_group_name || '';
 }
 
-$('cleanup-empty-runs').addEventListener('click', async () => {
-  if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
-  if (!await PelicanUI.confirmAction('清理无画面记录？',
-    '将清理所有账号中没有画面的记录，包括已收藏的空记录。不受当前筛选限制，统计保持不变。', '确认清理')) return;
-  if (deleteBusy || selectionBusy || favoriteBusy.size) return;
-  // Cleanup spans all accounts and filters; eligibility is rechecked atomically.
-  deleteBusy = true;
-  updateSelectionControls();
-  $('cleanup-empty-runs').textContent = '正在清理…';
-  try {
-    const result = await api('/api/admin/runs/cleanup', {});
-    PelicanRecords.changed();
-    const removed = new Set(result.ids);
-    result.ids.forEach(id => selectedRuns.delete(id));
-    pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
-    if (removed.has(Number($('detail-body').dataset.runId))) {
-      detailSequence++;
-      if ($('detail-dialog').open) $('detail-dialog').close();
-    }
-    await refresh(galleryPage);
-    operationMessage(result.deleted ? `已清理 ${result.deleted} 条无画面记录（所有账号），请求统计保持不变。` : '所有账号均没有可清理的无画面记录。');
-  } catch (error) {
-    if (error.status === 401) { adminAuthenticated = false; renderAuthState(); }
-    operationMessage(error.message, true);
-  } finally {
-    deleteBusy = false;
-    $('cleanup-empty-runs').textContent = '清理空记录';
-    updateSelectionControls();
-  }
-});
-
 $('gallery-current-group').addEventListener('change', async () => {
   const id = Number($('gallery-current-group').value);
   if (!id || groupSelecting) { renderTestingControls(); return; }
@@ -396,15 +370,16 @@ function renderState() {
   $('task-prompt').textContent = state.task_prompt || '';
   $('current-prompt-name').textContent = state.active_prompt_name || '';
   if (adminAuthenticated) PelicanPrompts.update(state);
-  const statsKey = JSON.stringify(s);
+  renderProbeStats(adminAuthenticated && s.probe, config.probe_enabled);
+  const stats = [['成功',s.success],['失败',s.errors],['取消',s.cancelled],['生成中 / 排队',s.running]];
+  const statsKey = JSON.stringify(stats);
   if ($('admin-stats').dataset.signature !== statsKey) {
     $('admin-stats').dataset.signature = statsKey;
-    const stats = [['成功',s.success],['失败',s.errors],['取消',s.cancelled],['生成中 / 排队',s.running]];
     $('admin-stats').innerHTML = stats.map(([label,n]) => `<div><span>${label}</span><strong>${Number(n || 0)}</strong></div>`).join('');
   }
   $('rate').innerHTML = `${s.rate ?? '—'}<small>%</small>`;
   $('rate-meter').style.width = `${s.completed ? s.success / s.completed * 100 : 0}%`;
-  $('rate-note').textContent = s.completed ? '仅统计成功和失败，含已删除作品。' : '暂无已完成的请求。';
+  $('rate-note').textContent = s.completed ? '请求成功率仅统计成功和失败，含已删除记录。' : '暂无已完成的请求。';
   $('total').innerHTML = `${s.total}<small>次</small>`;
   $('errors').innerHTML = `${s.errors}<small>次</small>`;
   $('model-title').textContent = config.active_group_name || '请选择循环组';

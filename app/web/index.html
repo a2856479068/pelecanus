@@ -77,8 +77,19 @@
             <span id="last-duration">待同步</span><span id="frequency">待同步</span>
           </div>
           <p><span class="timezone">电脑本地时间</span> · 下次生成 <span id="next-run">待同步</span></p>
-          <p><span id="rate-note"></span> <span id="timeline-summary"></span></p>
+          <div class="stats-actions">
+            <p><span id="rate-note"></span> <span id="timeline-summary"></span></p>
+            <button class="button managed" type="button" id="cleanup-failed-runs" data-cleanup="failed" aria-haspopup="dialog" hidden>清理失败记录</button>
+          </div>
+          <div id="cleanup-notice" class="managed" role="status"></div>
           <div id="admin-stats" class="admin-stats" aria-label="24 小时统计"></div>
+          <section class="managed" id="probe-stats" aria-label="近 24 小时 top_p 检测" hidden>
+            <div class="probe-rate">
+              <h3>top_p 正常率 · 24h <strong id="probe-rate">—</strong></h3>
+              <span>仅统计正常和疑似降智</span>
+            </div>
+            <dl id="probe-counts"></dl>
+          </section>
           <details class="saved-prompt"><summary>当前提示词 <span id="current-prompt-name"></span></summary><pre id="task-prompt"></pre></details>
         </div>
       </section>
@@ -281,7 +292,12 @@
       <details class="panel maintenance managed">
         <summary>数据维护 <span class="field-note">所有账号 · 不受当前筛选限制</span></summary>
         <div class="gallery-cleanup">
-          <button class="button delete-art-button" id="cleanup-empty-runs" hidden>清理空记录</button>
+          <button class="button delete-art-button" type="button" data-cleanup="failed" aria-haspopup="dialog" hidden>清理失败记录</button>
+          <div><h3>清理失败记录</h3><p class="field-note">仅删除未收藏的请求失败记录。保留已取消的请求和全部统计。</p></div>
+        </div>
+        <div class="form-message" id="maintenance-notice" role="status"></div>
+        <div class="gallery-cleanup">
+          <button class="button delete-art-button" type="button" id="cleanup-empty-runs" data-cleanup="empty" aria-haspopup="dialog" hidden>清理空记录</button>
           <div><h3>清理无画面记录</h3><p class="field-note">包含已收藏的空记录。保留生成中、排队和有画面的作品，统计不变。</p></div>
         </div>
         <div class="database-panel">

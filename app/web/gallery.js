@@ -69,18 +69,86 @@ function showSlot(start, group) {
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
 }
 
+const probeLabels = {ok:'正常', degraded:'疑似降智', error:'检测异常', pending:'检测中'};
+function renderProbeStats(probe, enabled) {
+  const panel = $('probe-stats');
+  const visible = probe && (enabled || Object.keys(probeLabels).some(key => probe[key] > 0));
+  const signature = visible ? JSON.stringify(probe) : '';
+  if (panel.dataset.signature === signature) return;
+  panel.hidden = !visible;
+  panel.dataset.signature = signature;
+  $('probe-rate').textContent = visible && Number.isFinite(probe.rate) ? probe.rate + '%' : '—';
+  $('probe-counts').innerHTML = visible ? Object.entries(probeLabels).map(([key, label]) =>
+    `<div><dt>${label}</dt><dd>${Number(probe[key] || 0)}</dd></div>`).join('') : '';
+}
+
 function probeLine(probe, detail = false) {
   if (!adminAuthenticated || !probe) return '';
-  const labels = {pending:'检测中…', ok:'正常', degraded:'疑似降智', error:'检测异常'};
-  const status = Object.hasOwn(labels, probe.overall) ? probe.overall : 'error';
+  const status = Object.hasOwn(probeLabels, probe.overall) ? probe.overall : 'error';
+  const label = status === 'pending' ? '检测中…' : probeLabels[status];
   const format = value => Number.isFinite(value) ? (Number.isInteger(value) ? value.toFixed(1) : String(value)) : '—';
-  const title = 'gpt-6.3-astra · low · ' + (probe.summary || labels[status]);
-  const conclusion = detail && probe.summary ? probe.summary : labels[status];
+  const title = 'gpt-6.3-astra · low · ' + (probe.summary || label);
+  const conclusion = detail && probe.summary ? probe.summary : label;
   return `<div class="probe-slot"><div class="probe-line ${status}" title="${escapeHTML(title)}">
     <span>top_p</span>
     <span class="probe-values"><span>文本 <b>${format(probe.text_top_p)}</b></span><span>音频 <b>${format(probe.audio_top_p)}</b></span></span>
     <strong>${escapeHTML(conclusion)}</strong>
   </div>${detail ? '<small>探针模型 gpt-6.3-astra · low</small>' : ''}</div>`;
+}
+
+const cleanupButtons = document.querySelectorAll('[data-cleanup]');
+for (const button of cleanupButtons) button.addEventListener('click', () => cleanupRuns(button));
+
+async function cleanupRuns(button) {
+  if (!adminAuthenticated || deleteBusy || selectionBusy || favoriteBusy.size) return;
+  const failed = button.dataset.cleanup === 'failed';
+  const endpoint = failed ? '/api/admin/runs/cleanup-failed' : '/api/admin/runs/cleanup';
+  const label = failed ? '失败记录' : '无画面记录';
+  const original = button.textContent, version = sessionVersion;
+  function notify(message, error = false) {
+    if (version !== sessionVersion) return;
+    if (!failed) return operationMessage(message, error);
+    const notice = button.closest('.maintenance') ? $('maintenance-notice') : $('cleanup-notice');
+    notice.textContent = message;
+    notice.classList.toggle('error', error);
+  }
+  deleteBusy = true;
+  updateSelectionControls();
+  notify('');
+  try {
+    const body = {};
+    let description = '将清理所有账号中没有画面的记录，包括已收藏的空记录。不受当前筛选限制，统计保持不变。';
+    if (failed) {
+      button.textContent = '正在核对…';
+      const {count} = await api(endpoint);
+      if (version !== sessionVersion || !adminAuthenticated) return;
+      if (!count) return notify('没有可清理的失败记录，已收藏的记录会保留。');
+      body.expected = count;
+      description = `将永久删除所有账号、全部日期的 ${count} 条未收藏的请求失败记录及其内容。当前筛选不影响范围。请求统计和连续失败次数保持不变。`;
+      button.textContent = original;
+    }
+    if (!await PelicanUI.confirmAction(`清理${label}？`, description, '确认清理')) return;
+    button.textContent = '正在清理…';
+    const result = await api(endpoint, body);
+    if (version !== sessionVersion) return;
+    PelicanRecords.changed(result.ids);
+    const removed = new Set(result.ids);
+    result.ids.forEach(id => selectedRuns.delete(id));
+    pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
+    if (removed.has(Number($('detail-body').dataset.runId))) {
+      detailSequence++;
+      if ($('detail-dialog').open) $('detail-dialog').close();
+    }
+    await refresh(galleryPage);
+    notify(result.deleted ? `已清理 ${result.deleted} 条${label}，请求统计保持不变。` : `没有可清理的${label}。`);
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    deleteBusy = false;
+    button.textContent = original;
+    updateSelectionControls();
+    if (document.activeElement === document.body) button.focus({preventScroll:true});
+  }
 }
 
 function renderGallery() {
