@@ -32,7 +32,7 @@ from codex_runner import call_codex, login_status, available_models, CodexAccoun
 from codex_sync import AccountSync
 from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request
 from run_queries import (GALLERY_GROUPS, LIST_SELECT, account_filter, account_options, gallery_page,
-                         install_run_indexes, live_timeline, request_status)
+                         install_outcome_triggers, install_run_indexes, live_timeline, probe_stats, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
@@ -856,19 +856,7 @@ class Monitor:
                 WHERE EXISTS (SELECT 1 FROM runs r WHERE r.id=run_outcomes.run_id AND r.started=run_outcomes.started AND
                     run_outcomes.status != CASE WHEN r.status IN ('passed','invalid','success') THEN 'success'
                     WHEN r.status IN ('running','queued','cancelled') THEN r.status ELSE 'error' END)""")
-            db.execute("""
-                CREATE TRIGGER IF NOT EXISTS runs_outcome_insert AFTER INSERT ON runs BEGIN
-                    INSERT OR IGNORE INTO run_outcomes(run_id,started,status) VALUES
-                    (NEW.id,NEW.started,CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
-                        WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END);
-                END""")
-            db.execute("""
-                CREATE TRIGGER IF NOT EXISTS runs_outcome_status AFTER UPDATE OF status ON runs BEGIN
-                    UPDATE run_outcomes SET status=CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
-                        WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END
-                    WHERE run_id=NEW.id AND started=NEW.started;
-                END;
-            """)
+            install_outcome_triggers(db)
             install_run_indexes(db)
         os.chmod(self.path, 0o600)
 
@@ -1798,9 +1786,11 @@ class Monitor:
         return dict(items=[self.serialize(row, include_account=True) for row in rows], total=total, page=page, pages=pages,
                     accounts=accounts, models=models, groups=groups, prompts=prompts)
 
-    def stats(self, now=None):
+    def stats(self, now=None, *, include_probe=True):
         since = (time.time() if now is None else now) - 86400
         with self.db() as db:
+            db.execute("BEGIN")
+            extra = {"probe": probe_stats(db, since)} if include_probe else {}
             counts = {row["status"]: row["n"] for row in db.execute(
                 "SELECT status,count(*) AS n FROM run_outcomes WHERE started>=? GROUP BY status", (since,))}
             enabled_nodes = db.execute("SELECT COUNT(*) FROM nodes n LEFT JOIN node_groups g ON g.id=n.group_id "
@@ -1814,7 +1804,7 @@ class Monitor:
                     completed=completed, failed=failed, cancelled=counts.get("cancelled", 0),
                     running=counts.get("running", 0) + counts.get("queued", 0),
                     rate=round(success / completed * 100, 1) if completed else None,
-                    enabled_nodes=enabled_nodes)
+                    enabled_nodes=enabled_nodes, **extra)
 
     def retry_run(self, run_id):
         with self.db() as db:
@@ -1859,6 +1849,20 @@ class Monitor:
                 raise ValueError("所选记录包含已收藏作品，请先取消收藏；本批次未删除任何记录")
             db.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
         return {"deleted": len(run_ids)}
+
+    def cleanup_failed_runs(self, *, preview=False, expected=None):
+        where = "status='error' AND favorite=0"
+        with self.lock, self.db() as db:
+            if preview:
+                return dict(count=db.execute(f"SELECT count(*) FROM runs WHERE {where}").fetchone()[0])
+            if type(expected) is not int or expected < 1:
+                raise ValueError("请先确认要清理的失败记录数量")
+            db.execute("BEGIN IMMEDIATE")
+            ids = [row[0] for row in db.execute(f"SELECT id FROM runs WHERE {where}")]
+            if len(ids) != expected:
+                raise ValueError("可清理的失败记录数量已变化，请重新确认。未删除任何记录。")
+            db.execute(f"DELETE FROM runs WHERE {where}")
+        return dict(deleted=len(ids), ids=ids)
 
     def cleanup_empty_runs(self):
         """Clear previewless records across all accounts, keeping active work and statistics."""
@@ -2028,7 +2032,7 @@ class Monitor:
             else:
                 timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
             running = db.execute("SELECT id,node_id FROM runs WHERE status='running'").fetchone()
-        metrics = self.stats(now)
+        metrics = self.stats(now, include_probe=include_prompts)
         settings = self.settings(public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
         if include_prompts and settings["probe_available"]:
@@ -2061,7 +2065,8 @@ class Monitor:
                     queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), task_prompt=settings["task_prompt"], **timeline,
                     stats=dict(total=metrics["total"], success=metrics["success"],
                                completed=metrics["completed"], errors=metrics["failed"],
-                               cancelled=metrics["cancelled"], running=metrics["running"], rate=metrics["rate"]))
+                               cancelled=metrics["cancelled"], running=metrics["running"], rate=metrics["rate"],
+                               **({"probe": metrics["probe"]} if include_prompts else {})))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2216,6 +2221,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(monitor.nodes())
                 if url.path == "/api/admin/groups":
                     return self.send(monitor.groups())
+                if url.path == "/api/admin/runs/cleanup-failed":
+                    return self.send(monitor.cleanup_failed_runs(preview=True))
                 if url.path == "/api/admin/runs":
                     params = parse.parse_qs(url.query)
                     if "page" in params:
@@ -2415,6 +2422,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(self.server.monitor.delete_runs(values.get("ids"), account=values.get("account", "all")))
             if self.path == "/api/admin/runs/cleanup":
                 return self.send(self.server.monitor.cleanup_empty_runs())
+            if self.path == "/api/admin/runs/cleanup-failed":
+                return self.send(self.server.monitor.cleanup_failed_runs(expected=values.get("expected")))
             favorite = re.fullmatch(r"/api/admin/runs/([1-9]\d{0,17})/favorite", self.path)
             if favorite:
                 return self.send(self.server.monitor.set_favorite(int(favorite[1]), values.get("favorite")))

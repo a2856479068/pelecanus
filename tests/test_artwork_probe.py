@@ -105,12 +105,14 @@ class ArtworkProbeTests(unittest.TestCase):
         self.m.run_once()
         wait_for_worker(self.m)
         self.assertEqual(len(self.items()), 2)
+        self.assertEqual(self.m.stats()['probe']['pending'], 2)
         self.probe.assert_called_once()
         self.m.save(dict(probe_enabled=False))
         self.assertFalse(self.probe.call_args.args[0]())
         self.gate.set()
         self.wait()
         self.assertTrue(all('probe' not in item for item in self.items()))
+        self.assertEqual(self.m.stats()['probe']['pending'], 0)
         self.probe.assert_called_once()
 
     def test_deleted_row_cannot_receive_late_result_on_id_reuse(self):
@@ -128,6 +130,44 @@ class ArtworkProbeTests(unittest.TestCase):
         self.assertEqual(self.items()[0]['probe']['overall'], 'error')
         self.assertNotIn('private-detail', json.dumps(self.items()))
         self.assertEqual(self.items()[0]['status'], 'success')
+        self.assertEqual(self.m.stats()['probe'], dict(ok=0, degraded=0, pending=0, error=1, rate=None))
+
+    def test_verdicts_are_private_and_independent_of_request_success(self):
+        self.probe.side_effect = [SUCCESS, SUCCESS, dict(SUCCESS, overall='degraded'), codex_probe.SafetyStop]
+        for _ in range(4):
+            self.m.run_once()
+            self.wait()
+        self.m.save(dict(probe_enabled=False))
+        self.m.run_once()
+        self.wait()
+        expected = dict(ok=2, degraded=1, error=1, pending=0, rate=66.7)
+        self.assertNotIn('probe', self.m.state('initial')['stats'])
+        private = self.m.state('initial', include_prompts=True)
+        self.assertEqual(private['stats']['probe'], expected)
+        self.assertEqual(private['stats']['rate'], 100)
+        self.assertEqual(private['stats']['total'], 5)
+        self.m.delete_runs([r['id'] for r in self.items()])
+        self.assertEqual(self.m.stats()['probe'], expected)
+        self.assertEqual(Monitor(self.directory).stats()['probe'], expected)
+        self.m.reset_generation_data()
+        self.assertEqual(self.m.stats()['probe'], dict(ok=0, degraded=0, error=0, pending=0, rate=None))
+
+    @staticmethod
+    def remove_probe_ledger(db):
+        db.execute("DROP TRIGGER runs_outcome_insert")
+        db.execute("DROP TRIGGER runs_probe_outcome")
+        db.execute("ALTER TABLE run_outcomes DROP COLUMN probe_status")
+
+    def test_probe_window_and_backfill_of_existing_verdicts(self):
+        self.m.run_once()
+        self.wait()
+        started = self.items()[0]['started']
+        with self.m.db() as db:
+            self.remove_probe_ledger(db)
+        restarted = Monitor(self.directory, probe_call=self.probe)
+        self.assertEqual(restarted.stats(started + 86400)['probe']['ok'], 1)
+        self.assertIsNone(restarted.stats(started + 86400.01)['probe']['rate'])
+        self.probe.assert_called_once()
 
     def test_failure_keeps_schedule_usage_and_live_revision(self):
         self.probe.side_effect = self.delayed
@@ -168,6 +208,7 @@ class ArtworkProbeTests(unittest.TestCase):
         self.wait()
         with self.m.db() as db:
             db.execute("DROP INDEX pending_probes")
+            self.remove_probe_ledger(db)
             db.execute("ALTER TABLE runs DROP COLUMN codex_probe")
         m = Monitor(self.directory, model_call=self.model, probe_call=self.probe)
         self.assertNotIn('probe', m.runs(include_account=True)[0])
@@ -175,6 +216,7 @@ class ArtworkProbeTests(unittest.TestCase):
             db.execute("UPDATE runs SET codex_probe='pending'")
         restarted = Monitor(self.directory, model_call=self.model, probe_call=self.probe)
         self.assertEqual(restarted.runs(include_account=True)[0]['probe']['overall'], 'error')
+        self.assertEqual(restarted.stats()['probe']['error'], 1)
         self.probe.assert_not_called()
 
 

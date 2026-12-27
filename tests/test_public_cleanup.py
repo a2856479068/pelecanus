@@ -78,6 +78,30 @@ class PublicCleanupTests(unittest.TestCase):
         self.assertEqual(self.monitor.cleanup_empty_runs()['deleted'], 1105)
         self.assertEqual(self.monitor.stats(), before)
 
+    def test_failed_cleanup_rechecks_count_and_keeps_other_outcomes_and_favorites(self):
+        cleanup = self.monitor.cleanup_failed_runs
+        kept = {self.seed(status=status) for status in ('success','passed','invalid','cancelled','running','queued')}
+        protected = self.seed()
+        kept.add(protected)
+        failed = {self.seed(), self.seed(account=''), self.seed(account='acct-bbbbbbbbbbbb')}
+        count = cleanup(preview=True)['count']
+        self.assertEqual(count, 4)
+        self.monitor.set_favorite(protected, True)
+        for stale in (count, None, True, 0):
+            with self.assertRaises(ValueError):
+                cleanup(expected=stale)
+        self.assertEqual(self.monitor.history()['total'], len(failed | kept))
+        with self.monitor.db() as db:
+            config = json.loads(db.execute('SELECT value FROM settings WHERE id=1').fetchone()[0])
+            config['consecutive_failures'] = 1
+            self.monitor.store_settings(db, config)
+        before = self.monitor.stats()
+        self.assertEqual(set(cleanup(expected=3)['ids']), failed)
+        self.assertEqual(cleanup(preview=True)['count'], 0)
+        self.assertEqual({r['id'] for r in self.monitor.history()['items']}, kept)
+        self.assertEqual(self.monitor.stats(), before)
+        self.assertEqual(self.monitor.settings()['consecutive_failures'], 1)
+
     def test_cleanup_http_requires_auth_and_same_origin(self):
         self.monitor.setup_password('test-password')
         rid = self.seed()
@@ -94,6 +118,13 @@ class PublicCleanupTests(unittest.TestCase):
                 headers['Origin'] = origin
             return client.open(request.Request(base + path, json.dumps(values).encode(), headers), timeout=3)
         try:
+            failed = '/api/admin/runs/cleanup-failed'
+            with self.assertRaises(error.HTTPError) as denied:
+                client.open(base + failed, timeout=3)
+            self.assertEqual(denied.exception.code, 401)
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':2})
+            self.assertEqual(denied.exception.code, 401)
             with self.assertRaises(error.HTTPError) as denied:
                 post('/api/admin/runs/cleanup', {})
             self.assertEqual(denied.exception.code, 401)
@@ -102,10 +133,21 @@ class PublicCleanupTests(unittest.TestCase):
             with self.assertRaises(error.HTTPError) as denied:
                 post('/api/admin/runs/cleanup', {}, 'https://other.example')
             self.assertEqual(denied.exception.code, 403)
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':2}, 'https://other.example')
+            self.assertEqual(denied.exception.code, 403)
+            with client.open(base + failed, timeout=3) as response:
+                self.assertEqual(json.load(response), {'count':2})
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':1})
+            self.assertEqual(denied.exception.code, 400)
             with post('/api/admin/runs/cleanup', {'account':ACCOUNT}) as response:
                 result = json.load(response)
                 self.assertEqual(set(result['ids']), {rid, other})
                 self.assertEqual(result['deleted'], 2, 'Old-page account filters cannot limit cleanup')
+            rid = self.seed()
+            with post(failed, {'expected':1}) as response:
+                self.assertEqual(json.load(response), {'deleted':1, 'ids':[rid]})
         finally:
             http.shutdown()
             thread.join(3)

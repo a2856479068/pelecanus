@@ -35,6 +35,44 @@ def account_options(db):
         "WHERE protocol='codex' AND account_fingerprint!='' GROUP BY account_fingerprint ORDER BY MAX(id) DESC")]
 
 
+def install_outcome_triggers(db):
+    # Keep only the final verdict after artwork deletion. Pending work belongs
+    # to the live queue and disappears when the work is cancelled or deleted.
+    def verdict(value):
+        return f"CASE WHEN json_valid({value}) THEN json_extract({value}, '$.overall') END"
+
+    if "probe_status" not in {row[1] for row in db.execute("PRAGMA table_info(run_outcomes)")}:
+        db.execute("ALTER TABLE run_outcomes ADD COLUMN probe_status TEXT")
+        db.execute("DROP TRIGGER IF EXISTS runs_outcome_insert")
+        db.execute(f"""UPDATE run_outcomes SET probe_status={verdict('r.codex_probe')}
+                       FROM runs r WHERE r.id=run_outcomes.run_id AND r.started=run_outcomes.started
+                       AND r.codex_probe IS NOT NULL""")
+    status = """CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
+                     WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END"""
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS runs_outcome_insert AFTER INSERT ON runs BEGIN
+                       INSERT OR IGNORE INTO run_outcomes(run_id,started,status,probe_status) VALUES
+                       (NEW.id,NEW.started,{status},{verdict('NEW.codex_probe')});
+                   END""")
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS runs_outcome_status AFTER UPDATE OF status ON runs BEGIN
+                       UPDATE run_outcomes SET status={status} WHERE run_id=NEW.id AND started=NEW.started;
+                   END""")
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS runs_probe_outcome AFTER UPDATE OF codex_probe ON runs BEGIN
+                       UPDATE run_outcomes SET probe_status={verdict('NEW.codex_probe')}
+                       WHERE run_id=NEW.id AND started=NEW.started;
+                   END""")
+
+
+def probe_stats(db, since):
+    counts = dict(db.execute("""SELECT probe_status, count(*) FROM run_outcomes
+                                WHERE started>=? AND status='success' AND probe_status IS NOT NULL
+                                GROUP BY probe_status""", (since,)))
+    pending = db.execute("SELECT count(*) FROM runs WHERE codex_probe='pending' AND started>=?", (since,)).fetchone()[0]
+    ok, degraded = counts.get("ok", 0), counts.get("degraded", 0)
+    valid = ok + degraded
+    return dict(ok=ok, degraded=degraded, error=counts.get("error", 0), pending=pending,
+                rate=round(ok / valid * 100, 1) if valid else None)
+
+
 def install_run_indexes(db):
     # Count, select across pages and find active work without reading artwork.
     db.execute("CREATE INDEX IF NOT EXISTS runs_status ON runs(status)")
