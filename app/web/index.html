@@ -54,7 +54,7 @@
           </div>
           <div class="stats" aria-label="最近24小时统计">
             <article><span>成功率 · 24h</span><strong id="rate">—</strong><div class="meter"><i id="rate-meter"></i></div></article>
-            <article class="managed" id="probe-summary" title="仅统计正常和疑似降智的检测结果" hidden>
+            <article class="managed" id="probe-summary" title="仅统计生成作品后，文本和音频检测都完整的结果" hidden>
               <span>top_p 正常率 · 24h</span><strong id="probe-summary-rate">—</strong>
               <div class="meter"><i id="probe-rate-meter"></i></div>
             </article>
@@ -90,7 +90,7 @@
           <section class="managed" id="probe-stats" aria-label="近 24 小时 top_p 检测" hidden>
             <div class="probe-rate">
               <h3>top_p 正常率 · 24h <strong id="probe-rate">—</strong></h3>
-              <span>仅统计正常和疑似降智</span>
+              <span>仅统计文本和音频均有效的检测</span>
             </div>
             <dl id="probe-counts"></dl>
           </section>

@@ -1,6 +1,7 @@
 """Metadata queries shared by the gallery, history and live status pages."""
 import re
 
+import codex_probe
 from prompt_store import HISTORICAL
 
 
@@ -44,9 +45,16 @@ def install_outcome_triggers(db):
     if "probe_status" not in {row[1] for row in db.execute("PRAGMA table_info(run_outcomes)")}:
         db.execute("ALTER TABLE run_outcomes ADD COLUMN probe_status TEXT")
         db.execute("DROP TRIGGER IF EXISTS runs_outcome_insert")
-        db.execute(f"""UPDATE run_outcomes SET probe_status={verdict('r.codex_probe')}
-                       FROM runs r WHERE r.id=run_outcomes.run_id AND r.started=run_outcomes.started
-                       AND r.codex_probe IS NOT NULL""")
+    # Reconcile the ledger with the same verdict shown on the artwork. A
+    # deleted artwork has no remaining measurement to re-evaluate.
+    updates = []
+    for row in db.execute("""SELECT o.id, o.probe_status, r.codex_probe FROM runs r JOIN run_outcomes o
+                             ON o.run_id=r.id AND o.started=r.started
+                             WHERE r.codex_probe IS NOT NULL AND r.codex_probe!='pending'"""):
+        resolved = codex_probe.decode(row["codex_probe"])["overall"]
+        if row["probe_status"] != resolved:
+            updates.append((resolved, row["id"]))
+    db.executemany("UPDATE run_outcomes SET probe_status=? WHERE id=?", updates)
     status = """CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
                      WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END"""
     db.execute(f"""CREATE TRIGGER IF NOT EXISTS runs_outcome_insert AFTER INSERT ON runs BEGIN

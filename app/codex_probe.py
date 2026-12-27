@@ -108,14 +108,10 @@ def make_test_wav_base64(duration_sec: float = 0.5, sample_rate: int = 16000) ->
     return base64.b64encode(raw).decode("ascii"), f"builtin wav {duration_sec:.1f}s ({len(raw)} B)"
 
 
-def http_error_detail(err_body: str, status: int, reason: str) -> str:
-    """仅供 evaluate 判断音频错误，输出前统一丢弃。"""
-    try:
-        err_json = json.loads(err_body)
-        detail = err_json.get("error") or err_json.get("detail") or err_json
-        return json.dumps(detail, ensure_ascii=False)
-    except Exception:
-        return err_body[:300] or f"HTTP Error {status}: {reason}"
+def image_output(item):
+    return item.get("type") in ("image_generation_call", "output_image") or any(
+        part.get("type") == "output_image" for part in item.get("content") or [] if isinstance(part, dict)
+    )
 
 
 def send_probe(
@@ -170,7 +166,7 @@ def send_probe(
                 raw_body = raw.decode("utf-8", errors="replace")
                 if not 200 <= resp.status < 300:
                     result["latency_ms"] = round((time.perf_counter() - t0) * 1000)
-                    result["error"] = http_error_detail(raw_body.strip(), resp.status, resp.reason)
+                    result["error"] = f"HTTP {resp.status}"
                     return result
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 keep_hdrs = [
@@ -203,12 +199,15 @@ def send_probe(
         try:
             ev = json.loads(data_str)
         except json.JSONDecodeError:
+            result["error"] = "invalid event"
             continue
 
         et = ev.get("type", "")
         result["events"].append(et)
 
-        if et == "response.output_text.delta":
+        if et.startswith("response.image_generation_call.") or image_output(ev.get("item") or {}):
+            result["error"] = "unexpected image"
+        elif et == "response.output_text.delta":
             text_chunks.append(ev.get("delta", ""))
         elif et == "response.created":
             r = ev.get("response") or {}
@@ -218,20 +217,28 @@ def send_probe(
             result["service_tier"] = r.get("service_tier")
         elif et == "response.completed":
             r = ev.get("response") or {}
+            if r.get("status", "completed") != "completed" or r.get("error") or any(
+                image_output(item) for item in r.get("output") or []
+            ):
+                result["error"] = "invalid completion"
             result["model"] = r.get("model") or result["model"]
             result["top_p_completed"] = r.get("top_p")
             result["temperature"] = r.get("temperature", result["temperature"])
             result["service_tier"] = r.get("service_tier") or result["service_tier"]
             result["usage"] = r.get("usage")
-        elif et in ("error", "response.failed"):
-            err = ev.get("error") or (ev.get("response") or {}).get("error") or ev
-            result["error"] = json.dumps(err, ensure_ascii=False)
+        elif et in ("error", "response.failed", "response.incomplete", "response.cancelled", "response.refusal.delta"):
+            result["error"] = et
 
     result["reply"] = "".join(text_chunks).strip()
-    result["ok"] = result["http_status"] == 200 and result["error"] is None
+    result["ok"] = (result["http_status"] == 200 and result["error"] is None
+                    and "response.completed" in result["events"] and bool(result["reply"]))
     if result["ok"]:
         require_clean(result, token, account_id)
     return result
+
+
+def valid_top_p(value):
+    return type(value) in (int, float) and 0 <= value <= 1
 
 
 def evaluate(text_res: dict[str, Any], audio_res: dict[str, Any]) -> dict[str, Any]:
@@ -241,43 +248,19 @@ def evaluate(text_res: dict[str, Any], audio_res: dict[str, Any]) -> dict[str, A
     tp1 = pick_top_p(text_res)
     tp2 = pick_top_p(audio_res)
 
-    top_p_values = [v for v in (tp1, tp2) if v is not None]
-    if not top_p_values:
-        top_p_status = "error"
-    elif all(abs(v - 1.0) < 1e-9 for v in top_p_values):
-        top_p_status = "ok"
-    else:
-        top_p_status = "degraded"
-
-    if audio_res["ok"] and audio_res["reply"]:
-        audio_status = "ok"
-    elif audio_res["http_status"] in (400, 415, 422) or (
-        audio_res["error"] and "audio" in audio_res["error"].lower()
-    ):
-        audio_status = "degraded"
-    else:
-        audio_status = "error"
-
-    if top_p_status == "ok" and audio_status == "ok":
+    if not (text_res["ok"] and audio_res["ok"] and valid_top_p(tp1) and valid_top_p(tp2)):
+        overall = "error"
+        summary = "检测异常（文本或音频检测未完整成功，不计入正常率）"
+    elif all(abs(v - 1.0) < 1e-9 for v in (tp1, tp2)):
         overall = "ok"
         summary = "正常（top_p=1.0 且音频输入受支持）"
-    elif "degraded" in (top_p_status, audio_status):
-        overall = "degraded"
-        reasons = []
-        if top_p_status == "degraded":
-            reasons.append(f"top_p 偏离 1.0 ({tp1} / {tp2})")
-        if audio_status == "degraded":
-            reasons.append("音频输入被拒绝或失效")
-        summary = "疑似降智：" + "；".join(reasons)
     else:
-        overall = "error"
-        summary = "检测异常（请求未完整成功，请查看下方错误信息）"
+        overall = "degraded"
+        summary = f"疑似降智：top_p 偏离 1.0 ({tp1} / {tp2})"
 
     return {
         "overall": overall,
         "summary": summary,
-        "top_p_status": top_p_status,
-        "audio_status": audio_status,
         "text_top_p": tp1,
         "audio_top_p": tp2,
     }
@@ -365,7 +348,7 @@ def run(active) -> dict[str, Any]:
     verdict = evaluate(text_res, audio_res)
     for name in ("text_top_p", "audio_top_p"):
         value = verdict[name]
-        if value is not None and (type(value) not in (float, int) or not 0 <= value <= 1):
+        if value is not None and not valid_top_p(value):
             raise SafetyStop
     require_clean(verdict, token, account_id)
     return {key: verdict[key] for key in ("overall", "text_top_p", "audio_top_p", "summary")}
@@ -375,10 +358,28 @@ def failure(summary):
     return dict(overall="error", text_top_p=None, audio_top_p=None, summary=summary)
 
 
+def normalize_verdict(result):
+    # Older probes could label a rejected audio request as degraded or
+    # accept a single value as a complete pair. Preserve the raw saved data.
+    if not isinstance(result, dict) or result.get("overall") not in ("ok", "degraded", "error"):
+        return failure("检测异常（无效的检测结果）")
+    if result["overall"] == "error":
+        return result
+    keys = ("text_top_p", "audio_top_p")
+    if all(valid_top_p(result.get(k)) for k in keys) and "音频输入被拒绝或失效" not in str(result.get("summary")):
+        return result
+    corrected = failure("检测异常（文本或音频检测未完整成功，不计入正常率）")
+    corrected.update({k: result[k] for k in keys if valid_top_p(result.get(k))})
+    return corrected
+
+
 def decode(value):
     if value == "pending":
         return {"overall": "pending"}
-    return json.loads(value)
+    try:
+        return normalize_verdict(json.loads(value))
+    except (ValueError, TypeError):
+        return failure("检测异常（无效的检测结果）")
 
 
 class ArtworkProbes:
@@ -422,7 +423,7 @@ class ArtworkProbes:
 
     def _measure(self, key):
         try:
-            return self.call(lambda: self._active(key))
+            return normalize_verdict(self.call(lambda: self._active(key)))
         except (InvalidCredentials, FileNotFoundError):
             return failure("请检查本机 Codex 登录和证书文件")
         except (SafetyStop, ssl.SSLError):

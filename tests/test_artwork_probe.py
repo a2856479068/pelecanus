@@ -93,6 +93,7 @@ class ArtworkProbeTests(unittest.TestCase):
         self.m.save(dict(guest_enabled=True))
         self.m.guest_test(dict(protocol='chat', api_key='fixture', base_url='https://example.invalid'))
         self.probe.assert_not_called()
+        self.assertEqual(self.m.stats()['probe'], dict(ok=0, degraded=0, error=0, pending=0, rate=None))
         self.m.retry_run(rid)
         self.wait()
         self.probe.assert_called_once()
@@ -133,7 +134,7 @@ class ArtworkProbeTests(unittest.TestCase):
         self.assertEqual(self.m.stats()['probe'], dict(ok=0, degraded=0, pending=0, error=1, rate=None))
 
     def test_verdicts_are_private_and_independent_of_request_success(self):
-        self.probe.side_effect = [SUCCESS, SUCCESS, dict(SUCCESS, overall='degraded'), codex_probe.SafetyStop]
+        self.probe.side_effect = [SUCCESS, SUCCESS, dict(SUCCESS, overall='degraded', audio_top_p=0.98), codex_probe.SafetyStop]
         for _ in range(4):
             self.m.run_once()
             self.wait()
@@ -168,6 +169,31 @@ class ArtworkProbeTests(unittest.TestCase):
         self.assertEqual(restarted.stats(started + 86400)['probe']['ok'], 1)
         self.assertIsNone(restarted.stats(started + 86400.01)['probe']['rate'])
         self.probe.assert_called_once()
+
+    def test_incomplete_historical_probes_are_excluded_without_overwriting_artwork(self):
+        ids = []
+        for _ in range(4):
+            ids.append(self.m.run_once())
+            self.wait()
+        invalid = [dict(SUCCESS, overall='degraded', audio_top_p=None, summary='疑似降智：音频输入被拒绝或失效'),
+                   dict(SUCCESS, text_top_p=None), dict(SUCCESS, audio_top_p=True)]
+        saved = [(json.dumps(result), rid) for result, rid in zip(invalid, ids)]
+        with self.m.db() as db:
+            db.executemany("UPDATE runs SET codex_probe=? WHERE id=?", saved)
+        for _ in range(2):
+            restarted = Monitor(self.directory, probe_call=self.probe)
+            stats = restarted.state('initial', include_prompts=True)['stats']
+            self.assertEqual(stats['probe'], dict(ok=1, degraded=0, error=3, pending=0, rate=100))
+            self.assertEqual((stats['success'], stats['errors']), (4, 0))
+            items = {item['id']:item for item in restarted.gallery(include_account=True)['items']}
+            for raw, rid in saved:
+                self.assertEqual(items[rid]['probe']['overall'], 'error')
+                self.assertNotIn('疑似降智', items[rid]['probe']['summary'])
+                with restarted.db() as db:
+                    self.assertEqual(db.execute("SELECT codex_probe FROM runs WHERE id=?", (rid,)).fetchone()[0], raw)
+        self.assertEqual(self.probe.call_count, 4)
+        restarted.delete_runs(ids)
+        self.assertEqual(restarted.stats()['probe'], stats['probe'])
 
     def test_failure_keeps_schedule_usage_and_live_revision(self):
         self.probe.side_effect = self.delayed
@@ -281,7 +307,20 @@ class ProbeHTTPTests(unittest.TestCase):
         with (self.offline(self.stream(1.0), (403, b'input_audio private-detail fixture-bearer')),
               patch('sys.stdout', output), patch('sys.stderr', output)):
             result = codex_probe.run(lambda: True)
-        self.assertEqual(result['overall'], 'degraded')
+        self.assertEqual(result['overall'], 'error')
+        self.assertEqual((result['text_top_p'], result['audio_top_p']), (1.0, None))
         self.assertEqual(output.getvalue(), '')
         self.assertNotIn('private-detail', str(result))
         self.assertNotIn('fixture-bearer', str(result))
+
+    def test_abnormal_calls_never_count_as_top_p_deviation_or_normal(self):
+        stream = self.stream(1.0)[1]
+        missing = (200, stream.replace(b'"top_p"', b'"unused"'))
+        partial = (200, stream.split(b'data: {"type": "response.completed"')[0])
+        no_reply = (200, stream.replace(b'example', b''))
+        image = (200, b'data: {"type":"response.image_generation_call.completed"}\n\n' + stream)
+        failed = (200, stream + b'data: {"type":"response.failed"}\n\n')
+        for bad in ((400, b'input_audio'), (500, b''), missing, partial, no_reply, image, failed):
+            for pair in ((bad, self.stream(1.0)), (self.stream(0.98), bad)):
+                with self.subTest(status=bad[0], text_failed=pair[0] is bad), self.offline(*pair):
+                    self.assertEqual(codex_probe.run(lambda: True)['overall'], 'error')
