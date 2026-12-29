@@ -48,17 +48,18 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
       }
       if (url.pathname==='/api/admin/runs/cleanup-failed') {
         const ids=runs.filter(r=>r.status==='error' && !r.favorite).map(r=>r.id);
-        if (req.method()==='GET') return reply({count:ids.length});
+        if (req.method()==='GET') return reply({count:ids.length,favorites:0,snapshot:'failures'});
         assert.equal(req.method(),'POST');
-        assert.deepEqual(req.postDataJSON(),{expected:1});
+        assert.deepEqual(req.postDataJSON(),{expected:1,snapshot:'failures'});
         if (++failedCalls===1) return reply({error:'数量变化，请重新确认'},400);
         runs=runs.filter(r=>!ids.includes(r.id));
         return reply({deleted:ids.length,ids});
       }
       if (url.pathname==='/api/admin/runs/cleanup') {
+        if (req.method()==='GET') return reply({count:2,favorites:1,snapshot:'empty'});
         cleanupCalls++;
         assert.equal(req.method(),'POST');
-        assert.deepEqual(req.postDataJSON(), {});
+        assert.deepEqual(req.postDataJSON(), {expected:2,snapshot:'empty'});
         runs=runs.filter(run=>![3,4].includes(run.id));
         return reply({deleted:2,ids:[3,4]});
       }
@@ -114,10 +115,12 @@ const gate = () => { let release; const promise = new Promise(resolve => {releas
     await page.locator('details.maintenance summary').click();
     await page.locator('#cleanup-empty-runs').click();
     await page.locator('#confirm-action[open]').waitFor();
+    assert.match(await page.innerText('#confirm-description'), /2 条无画面记录，其中 1 条已收藏/);
     assert.equal(await page.evaluate(()=>document.activeElement.id),'confirm-cancel');
     await page.keyboard.press('Escape');
     assert.equal(cleanupCalls,0,'Cancelling cleanup must leave all accounts untouched');
     await page.locator('#cleanup-empty-runs').click();
+    await page.locator('#confirm-action[open]').waitFor();
     assert.match(await page.innerText('#confirm-description'), /所有账号/);
     await page.click('#confirm-accept');
     await page.waitForFunction(()=>document.querySelector('#operation-message').textContent.includes('已清理 2 条'));

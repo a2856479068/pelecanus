@@ -122,8 +122,14 @@ class ArtworkProbeTests(unittest.TestCase):
         self.assertTrue(self.entered.wait(2))
         self.m.delete_runs([first])
         self.probe.side_effect = RuntimeError('private-detail')
-        second = self.m.run_once()
-        wait_for_worker(self.m)
+        # Simulate an older writer reusing a rowid while a probe is in flight.
+        # Current submissions use a monotonic sequence, even after deletion.
+        with self.m.lock, self.m.db() as db:
+            second = db.execute("""INSERT INTO runs
+                (started,status,source,model,base_url,effort,protocol,scene,nonce,prompt,svg)
+                VALUES (?,'success','manual','drawing','','low','chat','','','',?)""",
+                (time.time()+1, SVG)).lastrowid
+            self.m.probes.enqueue(db, second)
         self.assertEqual(first, second)
         self.gate.set()
         self.wait()

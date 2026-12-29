@@ -31,7 +31,7 @@ import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from codex_sync import AccountSync
 from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request
-from run_queries import (GALLERY_GROUPS, LIST_SELECT, account_filter, account_options, gallery_page,
+from run_queries import (LIST_SELECT, account_filter, cleanup_candidates, gallery_filters, history_filters, read_page,
                          install_outcome_triggers, install_preview_index, install_run_indexes,
                          live_timeline, request_stats, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
@@ -1420,8 +1420,10 @@ class Monitor:
                                                 if key not in ('models', 'combinations')}
                 prompt = config["task_prompt"]
                 preset = db.execute("SELECT name FROM prompt_presets WHERE id=?", (config["active_prompt_id"],)).fetchone()
-                row = db.execute("""INSERT INTO runs (started,status,source,model,base_url,effort,protocol,scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,account_fingerprint,account_label,prompt_id,prompt_name)
-                    VALUES (?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?,?,?)""",
+                row = db.execute("""INSERT INTO runs (id,started,status,source,model,base_url,effort,protocol,
+                    scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,
+                    account_fingerprint,account_label,prompt_id,prompt_name)
+                    VALUES ((SELECT last_id+1 FROM run_sequence WHERE id=1),?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?,?,?)""",
                     (now, source, config["model"], config["base_url"], config["effort"], config["protocol"],
                      "", "", prompt, config["active_node_id"], config["node_name"], config.get("group_id"), config.get("group_name", ""),
                      account_fingerprint, account_label, config["active_prompt_id"], preset["name"]))
@@ -1760,57 +1762,19 @@ class Monitor:
     def history(self, page=1, status="all", account="all", model="all", group="all",
                 search="", period="all", selection_only=False, favorite="all", prompt=""):
         """Admin-only pagination and selection across the entire saved history."""
-        if (type(page) is not int or not 1 <= page <= 1000000
-                or status not in ("all", "success", "error", "running", "cancelled")
-                or period not in ("all", "24h", "7d")
-                or favorite not in ("all", "yes", "no")
-                or any(not isinstance(value, str) or len(value) > 160 for value in (account, model, group, search, prompt))):
-            raise ValueError("生成记录筛选参数无效")
-        clauses, args = [], []
-        if favorite != "all":
-            clauses.append("r.favorite=?")
-            args.append(int(favorite == "yes"))
-        if status == "success":
-            clauses.append("r.status IN ('success','passed','invalid')")
-        elif status != "all":
-            clauses.append("r.status=?")
-            args.append(status)
-        account_clause, account_args = account_filter(account)
-        if account_clause:
-            clauses.append(account_clause)
-            args.extend(account_args)
-        if model != "all":
-            clauses.append("r.model=?")
-            args.append(model)
-        if group != "all":
-            clauses.append("r.group_name=?")
-            args.append("" if group == "single" else group)
-        if prompt:
-            clauses.append("r.prompt_name=?")
-            args.append("" if prompt == prompt_store.HISTORICAL else prompt)
-        if period != "all":
-            clauses.append("r.started>=?")
-            args.append(time.time() - (86400 if period == "24h" else 7 * 86400))
-        if search.strip():
-            clauses.append(f"(CAST(r.id AS TEXT)=? OR instr(lower(r.model || ' ' || r.node_name || ' ' || r.group_name || ' ' || {GALLERY_GROUPS['prompt']} || ' ' || r.account_label || ' ' || r.account_fingerprint), lower(?))>0)")
-            args.extend((search.strip().lstrip("#"), search.strip()))
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        filters = history_filters(status, account, model, group, search, period, favorite, prompt)
+        return self._read_page(page, filters, selection_only, include_account=True)
+
+    def _read_page(self, page, filters, selection_only, include_account, group_by=None):
         with self.db() as db:
             db.execute("BEGIN")
-            if selection_only:
-                where += (" AND " if where else " WHERE ") + "r.status NOT IN ('running','queued') AND r.favorite=0"
-                ids = [row[0] for row in db.execute("SELECT r.id FROM runs r" + where + " ORDER BY r.id DESC", args)]
-                return dict(ids=ids, total=len(ids))
-            total = db.execute("SELECT count(*) FROM runs r" + where, args).fetchone()[0]
-            pages = max(1, math.ceil(total / 20))
-            page = min(page, pages)
-            rows = db.execute(LIST_SELECT + where + " ORDER BY r.id DESC LIMIT 20 OFFSET ?", [*args, (page - 1) * 20]).fetchall()
-            accounts = account_options(db)
-            models = [row[0] for row in db.execute("SELECT DISTINCT model FROM runs ORDER BY model")]
-            groups = [row[0] for row in db.execute("SELECT DISTINCT group_name FROM runs WHERE group_name!='' ORDER BY group_name")]
-            prompts = [row[0] or prompt_store.HISTORICAL for row in db.execute("SELECT DISTINCT prompt_name FROM runs ORDER BY prompt_name")]
-        return dict(items=[self.serialize(row, include_account=True) for row in rows], total=total, page=page, pages=pages,
-                    accounts=accounts, models=models, groups=groups, prompts=prompts)
+            result = read_page(db, page, filters, selection_only, include_account, group_by)
+        if not selection_only:
+            result["items"] = [self.serialize(row, include_account=include_account) for row in result["items"]]
+            if group_by == "model":
+                for item in result["items"]:
+                    item["group_key"] = item["model"]
+        return result
 
     def stats(self, now=None, *, include_probe=True):
         with self.db() as db:
@@ -1847,7 +1811,7 @@ class Monitor:
     def delete_runs(self, run_ids, account="all"):
         if not isinstance(run_ids, list) or not run_ids or len(run_ids) > 1000:
             raise ValueError("请提供 1–1000 个检测记录编号")
-        if any(isinstance(run_id, bool) or type(run_id) is not int or run_id < 1 for run_id in run_ids):
+        if any(type(run_id) is not int or not 1 <= run_id < 2**63 for run_id in run_ids):
             raise ValueError("检测记录编号无效")
         run_ids = list(dict.fromkeys(run_ids))
         placeholders = ",".join("?" for _ in run_ids)
@@ -1866,38 +1830,31 @@ class Monitor:
             db.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
         return {"deleted": len(run_ids)}
 
-    def cleanup_failed_runs(self, *, preview=False, expected=None):
-        where = "status='error' AND favorite=0"
-        with self.lock, self.db() as db:
-            if preview:
-                return dict(count=db.execute(f"SELECT count(*) FROM runs WHERE {where}").fetchone()[0])
-            if type(expected) is not int or expected < 1:
-                raise ValueError("请先确认要清理的失败记录数量")
-            db.execute("BEGIN IMMEDIATE")
-            ids = [row[0] for row in db.execute(f"SELECT id FROM runs WHERE {where}")]
-            if len(ids) != expected:
-                raise ValueError("可清理的失败记录数量已变化，请重新确认。未删除任何记录。")
-            db.execute(f"DELETE FROM runs WHERE {where}")
-        return dict(deleted=len(ids), ids=ids)
+    def preview_cleanup(self, *, failed):
+        with self.db() as db:
+            _, summary = cleanup_candidates(db, failed, lambda row: bool(extract_html(run_output(row))))
+            return summary
 
-    def cleanup_empty_runs(self):
-        """Clear previewless records across all accounts, keeping active work and statistics."""
-        where = " WHERE r.status NOT IN ('running','queued')"
-        where += " AND i.id IS NULL AND COALESCE(r.svg,'')=''"
+    def cleanup_failed_runs(self, *, preview=False, expected=None, snapshot=None):
+        if preview:
+            return dict(count=self.preview_cleanup(failed=True)["count"])
+        return self._cleanup_runs(True, expected, snapshot)
+
+    def cleanup_empty_runs(self, *, expected=None, snapshot=None):
+        return self._cleanup_runs(False, expected, snapshot)
+
+    def _cleanup_runs(self, failed, expected, snapshot):
+        # Older clients confirm only the failed count and send no body fields
+        # for empty records. Current clients bind both operations to a snapshot.
+        if failed or snapshot is not None or expected is not None:
+            if type(expected) is not int or expected < 1:
+                raise ValueError("请先确认要清理的记录数量")
         with self.lock, self.db() as db:
-            # Selection and deletion share the transaction/worker lock, so a
-            # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = []
-            for row in db.execute(LIST_SELECT + where + " AND COALESCE(p.has_html,0)=0"):
-                if row["indexed_html"] is None:
-                    try:
-                        if extract_html(run_output(row)):
-                            continue
-                    except (ValueError, TypeError, RecursionError):
-                        continue
-                ids.append(row["id"])
-            # Small batches avoid SQLite's parameter limit on large galleries.
+            ids, summary = cleanup_candidates(db, failed, lambda row: bool(extract_html(run_output(row))))
+            if ((expected is not None and expected != len(ids))
+                    or (snapshot is not None and snapshot != summary["snapshot"])):
+                raise ValueError("可清理的记录已变化，请重新确认。未删除任何记录。")
             for offset in range(0, len(ids), 500):
                 batch = ids[offset:offset + 500]
                 db.execute(f"DELETE FROM runs WHERE id IN ({','.join('?' for _ in batch)})", batch)
@@ -1937,65 +1894,10 @@ class Monitor:
 
     def gallery(self, page=1, status="all", protocol="all", source="all", effort="all",
                 has_svg="all", group_by="none", selection_only=False, account="all", include_account=False, favorite="all"):
-        allowed = {
-            "status": ("all", "success", "error", "running", "cancelled"),
-            "protocol": ("all", "responses", "chat", "codex"),
-            "source": ("all", "manual", "scheduled", "retry"),
-            "effort": ("all", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
-            "has_svg": ("all", "yes", "no"),
-            "favorite": ("all", "yes", "no"),
-            "group_by": GALLERY_GROUPS,
-        }
-        values = locals()
-        if type(page) is not int or not 1 <= page <= 1000000 or any(
-            values[key] not in options for key, options in allowed.items()
-        ):
-            raise ValueError("画廊分页或筛选参数无效")
-        # Keep cancellations in history, but exclude them from gallery pages,
-        # totals and cross-page selection (including requests from older UIs).
-        clauses, args = ["r.status != 'cancelled'"], []
-        if favorite != "all":
-            clauses.append("r.favorite=?")
-            args.append(int(favorite == "yes"))
         if account != "all" and not include_account:
             raise ValueError("账号筛选需要管理登录")
-        account_clause, account_args = account_filter(account)
-        if account_clause:
-            clauses.append(account_clause)
-            args.extend(account_args)
-        if status == "success":
-            clauses.append("r.status IN ('success','passed','invalid')")
-        elif status != "all":
-            clauses.append("r.status = ?")
-            args.append(status)
-        for column, value in (("protocol", protocol), ("source", source), ("effort", effort)):
-            if value != "all":
-                clauses.append(f"r.{column} = ?")
-                args.append(value)
-        if has_svg != "all":
-            # Library rows always contain a nonempty SVG. Check old inline-only runs as a fallback.
-            svg = "(EXISTS (SELECT 1 FROM image_library i WHERE i.run_id=r.id) OR COALESCE(r.svg,'')!='')"
-            clauses.append(svg if has_svg == "yes" else "NOT " + svg)
-        where = " WHERE " + " AND ".join(clauses)
-        group_expression = GALLERY_GROUPS[group_by]
-        with self.db() as db:
-            db.execute("BEGIN")
-            if selection_only:
-                ids = [row[0] for row in db.execute(
-                    "SELECT r.id FROM runs r" + where + " AND r.status NOT IN ('running','queued') "
-                    "AND r.favorite=0 ORDER BY r.id DESC", args)]
-                return dict(ids=ids, total=len(ids))
-            total = db.execute("SELECT COUNT(*) FROM runs r" + where, args).fetchone()[0]
-            pages = max(1, math.ceil(total/12))
-            page = min(page, pages)
-            rows = gallery_page(db, where, args, group_expression, page)
-            accounts = account_options(db) if include_account else None
-        items = [self.serialize(row, include_account=include_account) for row in rows]
-        if group_by == "model":
-            for item in items:
-                item["group_key"] = item["model"]
-        return dict(items=items,total=total,page=page,pages=pages,group_by=group_by,
-                    **({"accounts": accounts} if include_account else {}))
+        filters = gallery_filters(status, account, protocol, source, effort, has_svg, favorite, group_by)
+        return self._read_page(page, filters, selection_only, include_account, group_by)
 
     @staticmethod
     def serialize(row, detail=False, include_account=False):
@@ -2247,8 +2149,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(monitor.nodes())
                 if url.path == "/api/admin/groups":
                     return self.send(monitor.groups())
-                if url.path == "/api/admin/runs/cleanup-failed":
-                    return self.send(monitor.cleanup_failed_runs(preview=True))
+                if url.path in ("/api/admin/runs/cleanup", "/api/admin/runs/cleanup-failed"):
+                    failed = url.path.endswith("-failed")
+                    if failed and parse.parse_qs(url.query).get("preview") != ["1"]:
+                        return self.send(monitor.cleanup_failed_runs(preview=True))
+                    return self.send(monitor.preview_cleanup(failed=failed))
                 if url.path == "/api/admin/runs":
                     params = parse.parse_qs(url.query)
                     if "page" in params:
@@ -2446,10 +2351,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(self.server.monitor.stop_run(int(stop[1])))
             if self.path == "/api/admin/runs/delete":
                 return self.send(self.server.monitor.delete_runs(values.get("ids"), account=values.get("account", "all")))
-            if self.path == "/api/admin/runs/cleanup":
-                return self.send(self.server.monitor.cleanup_empty_runs())
-            if self.path == "/api/admin/runs/cleanup-failed":
-                return self.send(self.server.monitor.cleanup_failed_runs(expected=values.get("expected")))
+            if self.path in ("/api/admin/runs/cleanup", "/api/admin/runs/cleanup-failed"):
+                monitor = self.server.monitor
+                cleanup = monitor.cleanup_failed_runs if self.path.endswith("-failed") else monitor.cleanup_empty_runs
+                return self.send(cleanup(expected=values.get("expected"), snapshot=values.get("snapshot")))
             favorite = re.fullmatch(r"/api/admin/runs/([1-9]\d{0,17})/favorite", self.path)
             if favorite:
                 return self.send(self.server.monitor.set_favorite(int(favorite[1]), values.get("favorite")))

@@ -1,5 +1,8 @@
 """Metadata queries shared by the gallery, history and live status pages."""
+import hashlib
+import math
 import re
+import time
 
 import codex_probe
 from prompt_store import HISTORICAL
@@ -140,6 +143,15 @@ def install_run_indexes(db):
     db.execute("""CREATE TABLE IF NOT EXISTS run_revision (
                   id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)""")
     db.execute("INSERT OR IGNORE INTO run_revision VALUES (1, 0)")
+    # An old bookmark or pending selection must never refer to a new work.
+    # The outcome ledger includes deleted runs, but is itself cleared on reset.
+    db.execute("""CREATE TABLE IF NOT EXISTS run_sequence (
+                  id INTEGER PRIMARY KEY CHECK(id=1), last_id INTEGER NOT NULL)""")
+    db.execute("""INSERT OR IGNORE INTO run_sequence
+                  SELECT 1, COALESCE(MAX(run_id),0) FROM run_outcomes""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS runs_allocate_id AFTER INSERT ON runs BEGIN
+                      UPDATE run_sequence SET last_id=MAX(last_id,NEW.id) WHERE id=1;
+                  END""")
     # Revision changes commit or roll back with the associated records, including
     # old records outside the timeline that may be visible on a paged list.
     for operation in ("INSERT", "UPDATE", "DELETE"):
@@ -178,11 +190,130 @@ GALLERY_GROUPS = {
 }
 
 
-def gallery_page(db, where, args, group_expression, page):
+def gallery_page(db, where, args, group_expression, offset, size):
     order = f"{group_expression} ASC, r.id DESC" if group_expression else "r.id DESC"
     # Sort only IDs and grouping keys. Sorting entire HTML and SVG documents
     # before applying LIMIT can spill many megabytes to a temporary file.
-    ids = "SELECT r.id FROM runs r" + where + f" ORDER BY {order} LIMIT 12 OFFSET ?"
+    ids = "SELECT r.id FROM runs r" + where + f" ORDER BY {order} LIMIT ? OFFSET ?"
     select = f"SELECT {LIST_COLUMNS}, {group_expression or 'NULL'} AS group_key" + LIST_FROM
     return db.execute(select + f" WHERE r.id IN ({ids}) ORDER BY {order}",
-                      [*args, (page - 1) * 12]).fetchall()
+                      [*args, size, offset]).fetchall()
+
+
+def common_filters(status, account, favorite):
+    if status not in ("all", "success", "error", "running", "cancelled") or favorite not in ("all", "yes", "no"):
+        raise ValueError("请求状态或收藏筛选无效")
+    clause, args = account_filter(account)
+    clauses = [clause] if clause else []
+    if favorite != "all":
+        clauses.append("r.favorite=?")
+        args.append(int(favorite == "yes"))
+    if status == "success":
+        clauses.append("r.status IN ('success','passed','invalid')")
+    elif status != "all":
+        clauses.append("r.status=?")
+        args.append(status)
+    return clauses, args
+
+
+def history_filters(status, account, model, group, search, period, favorite, prompt):
+    if (period not in ("all", "24h", "7d")
+            or any(not isinstance(v, str) or len(v) > 160 for v in (account, model, group, search, prompt))):
+        raise ValueError("生成记录筛选参数无效")
+    clauses, args = common_filters(status, account, favorite)
+    if model != "all":
+        clauses.append("r.model=?")
+        args.append(model)
+    if group != "all":
+        clauses.append("r.group_name=?")
+        args.append("" if group == "single" else group)
+    if prompt:
+        clauses.append("r.prompt_name=?")
+        args.append("" if prompt == HISTORICAL else prompt)
+    if period != "all":
+        clauses.append("r.started>=?")
+        args.append(time.time() - (86400 if period == "24h" else 7 * 86400))
+    term = search.strip()
+    if term:
+        text = (f"r.model || ' ' || r.node_name || ' ' || r.group_name || ' ' || {GALLERY_GROUPS['prompt']}"
+                " || ' ' || r.account_label || ' ' || r.account_fingerprint")
+        clauses.append(f"(CAST(r.id AS TEXT)=? OR instr(lower({text}), lower(?))>0)")
+        args.extend((term.lstrip("#"), term))
+    return clauses, args
+
+
+def gallery_filters(status, account, protocol, source, effort, has_svg, favorite, group_by):
+    if (protocol not in ("all", "responses", "chat", "codex")
+            or source not in ("all", "manual", "scheduled", "retry")
+            or effort not in ("all", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+            or has_svg not in ("all", "yes", "no") or group_by not in GALLERY_GROUPS):
+        raise ValueError("画廊分页或筛选参数无效")
+    clauses, args = common_filters(status, account, favorite)
+    clauses.append("r.status != 'cancelled'")
+    for column, value in (("protocol", protocol), ("source", source), ("effort", effort)):
+        if value != "all":
+            clauses.append(f"r.{column}=?")
+            args.append(value)
+    if has_svg != "all":
+        svg = "(EXISTS (SELECT 1 FROM image_library i WHERE i.run_id=r.id) OR COALESCE(r.svg,'')!='')"
+        clauses.append(svg if has_svg == "yes" else "NOT " + svg)
+    return clauses, args
+
+
+def read_page(db, page, filters, selection_only, include_account, group_by):
+    if type(page) is not int or not 1 <= page <= 1000000:
+        raise ValueError("分页参数无效")
+    clauses, args = filters
+    if selection_only:
+        clauses = [*clauses, "r.status NOT IN ('running','queued')", "r.favorite=0"]
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    if selection_only:
+        ids = [row[0] for row in db.execute("SELECT r.id FROM runs r" + where + " ORDER BY r.id DESC", args)]
+        return dict(ids=ids, total=len(ids))
+
+    history = group_by is None
+    size = 20 if history else 12
+    total = db.execute("SELECT COUNT(*) FROM runs r" + where, args).fetchone()[0]
+    pages = max(1, math.ceil(total / size))
+    page = min(page, pages)
+    offset = (page - 1) * size
+    result = dict(total=total, page=page, pages=pages)
+    if include_account:
+        result["accounts"] = account_options(db)
+    if history:
+        result["items"] = db.execute(LIST_SELECT + where + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
+                                     [*args, size, offset]).fetchall()
+        result["models"] = [row[0] for row in db.execute("SELECT DISTINCT model FROM runs ORDER BY model")]
+        result["groups"] = [row[0] for row in db.execute(
+            "SELECT DISTINCT group_name FROM runs WHERE group_name!='' ORDER BY group_name")]
+        result["prompts"] = [row[0] or HISTORICAL for row in db.execute(
+            "SELECT DISTINCT prompt_name FROM runs ORDER BY prompt_name")]
+    else:
+        result["items"] = gallery_page(db, where, args, GALLERY_GROUPS[group_by], offset, size)
+        result["group_by"] = group_by
+    return result
+
+
+def cleanup_candidates(db, failed, has_html):
+    if failed:
+        rows = db.execute("""SELECT id,started,favorite,status FROM runs
+                             WHERE status='error' AND favorite=0 ORDER BY id""")
+    else:
+        rows = db.execute("""SELECT r.id,r.started,r.favorite,r.status,p.has_html AS indexed_html,
+                          r.base_url, CASE WHEN p.run_id IS NULL THEN r.output END AS output,
+                          CASE WHEN p.run_id IS NULL THEN r.tests END AS tests""" + LIST_FROM + """
+                          WHERE r.status NOT IN ('running','queued') AND i.id IS NULL
+                          AND COALESCE(p.has_html,0)=0 AND COALESCE(r.svg,'')='' ORDER BY r.id""")
+    ids, favorites = [], 0
+    signature = hashlib.sha256(b"failed" if failed else b"empty")
+    for row in rows:
+        if not failed and row["indexed_html"] is None:
+            try:
+                if has_html(row):
+                    continue
+            except (ValueError, TypeError, RecursionError):
+                continue
+        ids.append(row["id"])
+        favorites += row["favorite"]
+        signature.update(f"{row['id']},{row['started']},{row['favorite']},{row['status']}\n".encode())
+    return ids, dict(count=len(ids), favorites=favorites, snapshot=signature.hexdigest())

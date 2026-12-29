@@ -11,6 +11,7 @@ from urllib import error, request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from server import Handler, Monitor, ThreadingHTTPServer
+from worker_wait import wait_for_worker
 
 HTML = '<html><body><canvas></canvas></body></html>'
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>'
@@ -102,6 +103,54 @@ class PublicCleanupTests(unittest.TestCase):
         self.assertEqual(self.monitor.stats(), before)
         self.assertEqual(self.monitor.settings()['consecutive_failures'], 1)
 
+    def test_same_count_different_targets_invalidates_confirmation(self):
+        m = self.monitor
+        first, second = self.seed(), self.seed(favorite=True)
+        failures = m.preview_cleanup(failed=True)
+        empty = m.preview_cleanup(failed=False)
+        self.assertEqual((failures["count"], empty["count"], empty["favorites"]), (1, 2, 1))
+        m.set_favorite(first, True)
+        m.set_favorite(second, False)
+        for cleanup, preview in [(m.cleanup_failed_runs, failures), (m.cleanup_empty_runs, empty)]:
+            with self.assertRaisesRegex(ValueError, "重新确认"):
+                cleanup(expected=preview["count"], snapshot=preview["snapshot"])
+        self.assertEqual(m.history()["total"], 2)
+        valid = m.preview_cleanup(failed=True)
+        self.seed(status="success", output=HTML)
+        self.assertEqual(m.cleanup_failed_runs(expected=1, snapshot=valid["snapshot"])["ids"], [second])
+        self.assertEqual(m.history()["total"], 2)
+
+    def test_stale_selections_cannot_delete_new_artwork_after_upgrade_restart_or_reset(self):
+        m = self.monitor
+        m.save(dict(protocol="chat", base_url="https://example.com/v1", api_key="fixture", model="test"))
+        stale = self.seed()
+        m.delete_runs([stale])
+        with m.db() as db:
+            db.execute("DROP TRIGGER runs_allocate_id")
+            db.execute("DROP TABLE run_sequence")
+        for reset in (False, True, False):
+            m = Monitor(m.path.parent, model_call=lambda *_: (HTML, {}, "fixture"))
+            new = m.run_once()
+            wait_for_worker(m)
+            self.assertGreater(new, stale)
+            with self.assertRaisesRegex(ValueError, "不存在"):
+                m.delete_runs([stale])
+            self.assertEqual(m.gallery()["items"][0]["id"], new)
+            if reset:
+                m.reset_generation_data()
+            else:
+                m.delete_runs([new])
+            stale = new
+
+    def test_rollback_does_not_allocate_an_id(self):
+        self.seed()
+        with self.monitor.db() as db:
+            before = db.execute("SELECT last_id FROM run_sequence").fetchone()[0]
+            db.execute("""INSERT INTO runs(started,status,source,model,base_url,effort,protocol,scene,nonce,prompt)
+                        VALUES (1,'error','manual','test','','low','codex','','','')""")
+            db.rollback()
+            self.assertEqual(db.execute("SELECT last_id FROM run_sequence").fetchone()[0], before)
+
     def test_cleanup_http_requires_auth_and_same_origin(self):
         self.monitor.setup_password('test-password')
         rid = self.seed()
@@ -138,6 +187,15 @@ class PublicCleanupTests(unittest.TestCase):
             self.assertEqual(denied.exception.code, 403)
             with client.open(base + failed, timeout=3) as response:
                 self.assertEqual(json.load(response), {'count':2})
+            for endpoint in (failed, '/api/admin/runs/cleanup'):
+                with client.open(base + endpoint + '?preview=1', timeout=3) as response:
+                    preview = json.load(response)
+                    self.assertEqual(preview['count'], 2)
+                    self.assertEqual(preview['favorites'], 0)
+                    self.assertTrue(preview['snapshot'])
+                with self.assertRaises(error.HTTPError) as stale:
+                    post(endpoint, {'expected':2, 'snapshot':'outdated'})
+                self.assertEqual(stale.exception.code, 400)
             with self.assertRaises(error.HTTPError) as denied:
                 post(failed, {'expected':1})
             self.assertEqual(denied.exception.code, 400)

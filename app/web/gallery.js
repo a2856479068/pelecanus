@@ -119,20 +119,18 @@ async function cleanupRuns(button) {
   updateSelectionControls();
   notify('');
   try {
-    const body = {};
-    let description = '将清理所有账号中没有画面的记录，包括已收藏的空记录。不受当前筛选限制，统计保持不变。';
-    if (failed) {
-      button.textContent = '正在核对…';
-      const {count} = await api(endpoint);
-      if (version !== sessionVersion || !adminAuthenticated) return;
-      if (!count) return notify('没有可清理的失败记录，已收藏的记录会保留。');
-      body.expected = count;
-      description = `将永久删除所有账号、全部日期的 ${count} 条未收藏的请求失败记录及其内容。当前筛选不影响范围。请求统计和连续失败次数保持不变。`;
-      button.textContent = original;
-    }
+    button.textContent = '正在核对…';
+    const {count, favorites, snapshot} = await api(endpoint + '?preview=1');
+    if (version !== sessionVersion || !adminAuthenticated) return;
+    if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(favorites) ||
+        favorites < 0 || favorites > count || !snapshot) throw new Error('无法核对清理范围，请刷新后重试。');
+    if (!count) return notify(failed ? '没有可清理的失败记录，已收藏的记录会保留。' : '没有可清理的无画面记录。');
+    const scope = failed ? '未收藏的请求失败记录及其内容' : `无画面记录，其中 ${favorites} 条已收藏`;
+    const description = `将永久删除所有账号、全部日期的 ${count} 条${scope}。当前筛选不影响范围。请求统计和连续失败次数保持不变。`;
+    button.textContent = original;
     if (!await PelicanUI.confirmAction(`清理${label}？`, description, '确认清理')) return;
     button.textContent = '正在清理…';
-    const result = await api(endpoint, body);
+    const result = await api(endpoint, {expected:count, snapshot});
     if (version !== sessionVersion) return;
     PelicanRecords.changed(result.ids);
     const removed = new Set(result.ids);
