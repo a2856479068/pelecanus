@@ -253,7 +253,7 @@
   #detail-dialog {width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0}
   #detail-dialog .dialog-head,#detail-body {padding:14px}
   #detail-dialog h2 {font-size:16px}
-  .html-preview.detail-html,.detail-image {height:auto;aspect-ratio:4/3}
+  .html-preview.detail-html,.detail-image {height:auto;aspect-ratio:16/10}
   .detail-actions .button {flex:auto;font-size:13px}
 }
 @media(pointer:coarse),(max-width:600px) {

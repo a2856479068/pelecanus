@@ -15,7 +15,8 @@
     }
     document.querySelectorAll('iframe[data-fit-preview]').forEach(frame => {
       if (frames.has(frame)) return;
-      const size = {width:1000, height:750};
+      // 16:10 matches the gallery card frame, so full-bleed artwork has no side bars.
+      const size = {width:1200, height:750};
       size.observer = new ResizeObserver(() => fit(frame, size));
       frames.set(frame, size);
       size.observer.observe(frame.parentElement);
@@ -28,7 +29,7 @@
       if (event.source !== frame.contentWindow) continue;
       const {width, height} = event.data;
       if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-      size.width = Math.max(1000, Math.min(8192, width));
+      size.width = Math.max(1200, Math.min(8192, width));
       size.height = Math.max(750, Math.min(8192, height));
       fit(frame, size);
       return;

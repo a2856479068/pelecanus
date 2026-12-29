@@ -48,7 +48,7 @@ const web = path.join(__dirname, '../app/web');
       return page.locator('#'+id).evaluate(e=>({width:parseFloat(e.style.width),height:parseFloat(e.style.height),scale:new DOMMatrix(getComputedStyle(e).transform).a}));
     }
     const nested = await dimensions('nested');
-    assert.equal(nested.width,1000,'Nested SVG animation bounds must not enlarge the document viewport');
+    assert.equal(nested.width,1200,'Nested SVG animation bounds must not enlarge the document viewport');
     assert.ok(nested.scale > .27,'The whole document should fit at its natural scale');
     const child = page.frames().find(frame=>frame.url().endsWith('/nested'));
     const before = await child.evaluate(()=>document.querySelector('#scene').getCurrentTime());
@@ -63,7 +63,7 @@ const web = path.join(__dirname, '../app/web');
       window.postMessage({type:'pelican:preview-size',width:8000,height:8000},'*');
     });
     await page.waitForTimeout(100);
-    assert.equal((await dimensions('nested')).width,1000,'Unrelated messages cannot resize another frame');
+    assert.equal((await dimensions('nested')).width,1200,'Unrelated messages cannot resize another frame');
     assert.ok((await dimensions('nested')).scale < nested.scale,'Host resize must update thumbnail scale');
     assert.deepEqual(errors,[]);
     console.log('PASS: nested SVG bounds, animation, fixed artwork and footer, responsive fit, message isolation');
