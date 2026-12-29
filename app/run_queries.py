@@ -5,8 +5,43 @@ import codex_probe
 from prompt_store import HISTORICAL
 
 
-LIST_FROM = " FROM runs r LEFT JOIN image_library i ON i.run_id=r.id"
-LIST_SELECT = "SELECT r.*, i.id AS library_image_id" + LIST_FROM
+LIST_FROM = """ FROM runs r LEFT JOIN image_library i ON i.run_id=r.id
+                LEFT JOIN run_previews p ON p.run_id=r.id"""
+# Only older writers can leave a completed record without a preview index.
+# Keep that fallback accurate without loading documents on the normal path.
+LIST_COLUMNS = """r.id, r.started, r.finished, r.status, r.source, r.model, r.base_url,
+    r.effort, r.protocol, r.error, r.usage, r.returned_model, r.group_id, r.group_name,
+    r.favorite, r.node_id, r.node_name, r.account_fingerprint, r.account_label, r.codex_probe,
+    r.prompt_id, r.prompt_name, i.id AS library_image_id, p.has_html AS indexed_html,
+    CASE WHEN i.id IS NULL THEN COALESCE(r.svg,'')!='' END AS svg,
+    CASE WHEN p.run_id IS NULL THEN r.output END AS output,
+    CASE WHEN p.run_id IS NULL THEN r.tests END AS tests"""
+LIST_SELECT = "SELECT " + LIST_COLUMNS + LIST_FROM
+
+
+def install_preview_index(db, has_html):
+    db.execute("""CREATE TABLE IF NOT EXISTS run_previews (
+        run_id INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        has_html INTEGER NOT NULL CHECK(has_html IN (0,1)))""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS runs_invalidate_preview
+        AFTER UPDATE OF output, tests, base_url ON runs BEGIN
+            DELETE FROM run_previews WHERE run_id=OLD.id;
+        END""")
+    # Stream the first upgrade one document at a time. Read only missing rows
+    # on restart, including work saved by an older copy of the application.
+    def missing_previews():
+        rows = db.execute("""SELECT id,output,tests,base_url FROM runs r WHERE NOT EXISTS
+                             (SELECT 1 FROM run_previews WHERE run_id=r.id)""")
+        for row in rows:
+            try:
+                available = has_html(row)
+            except (ValueError, TypeError, RecursionError):
+                # A damaged legacy document must not block startup or be
+                # classified as empty during the upgrade.
+                continue
+            yield row["id"], available
+
+    db.executemany("INSERT INTO run_previews(run_id,has_html) VALUES (?,?)", missing_previews())
 
 
 def request_status(status):
@@ -68,6 +103,20 @@ def install_outcome_triggers(db):
                        UPDATE run_outcomes SET probe_status={verdict('NEW.codex_probe')}
                        WHERE run_id=NEW.id AND started=NEW.started;
                    END""")
+
+
+def request_stats(db, since, include_probe):
+    extra = {"probe": probe_stats(db, since)} if include_probe else {}
+    counts = dict(db.execute("SELECT status,count(*) FROM run_outcomes WHERE started>=? GROUP BY status", (since,)))
+    success, failed = counts.get("success", 0), counts.get("error", 0)
+    completed = success + failed
+    # The displayed total and success-rate denominator use the same outcomes.
+    # Cancelled and unfinished requests remain separate diagnostic counts.
+    return dict(window_hours=24, total=completed, success=success,
+                completed=completed, failed=failed, cancelled=counts.get("cancelled", 0),
+                running=counts.get("running", 0) + counts.get("queued", 0),
+                rate=round(success / completed * 100, 1) if completed else None,
+                **extra)
 
 
 def probe_stats(db, since):
@@ -134,6 +183,6 @@ def gallery_page(db, where, args, group_expression, page):
     # Sort only IDs and grouping keys. Sorting entire HTML and SVG documents
     # before applying LIMIT can spill many megabytes to a temporary file.
     ids = "SELECT r.id FROM runs r" + where + f" ORDER BY {order} LIMIT 12 OFFSET ?"
-    select = f"SELECT r.*, i.id AS library_image_id, {group_expression or 'NULL'} AS group_key" + LIST_FROM
+    select = f"SELECT {LIST_COLUMNS}, {group_expression or 'NULL'} AS group_key" + LIST_FROM
     return db.execute(select + f" WHERE r.id IN ({ids}) ORDER BY {order}",
                       [*args, (page - 1) * 12]).fetchall()

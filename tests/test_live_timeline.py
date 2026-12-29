@@ -10,7 +10,8 @@ from unittest.mock import patch
 from urllib import request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from server import Handler, Monitor, ThreadingHTTPServer
+from server import Handler, Monitor, ThreadingHTTPServer, extract_html
+from worker_wait import wait_for_worker
 
 
 class LiveTimelineTests(unittest.TestCase):
@@ -118,6 +119,60 @@ class LiveTimelineTests(unittest.TestCase):
             later = self.monitor.state(first["timeline_tag"])
             self.assertEqual(later["stats"]["total"], 0)
             self.assertEqual([r["status"] for r in later["timeline"]], ["cancelled"])
+
+    def test_state_uses_one_read_transaction_per_poll(self):
+        self.seed(time.time()-1)
+        with patch.object(self.monitor, "db", wraps=self.monitor.db) as connect:
+            first = self.monitor.state("initial", include_prompts=True)
+            self.assertEqual(connect.call_count, 1)
+            unchanged = self.monitor.state(first["timeline_tag"], include_prompts=True)
+            self.assertEqual(connect.call_count, 2)
+        self.assertEqual(first["stats"], unchanged["stats"])
+        self.assertEqual(first["groups"], unchanged["groups"])
+        self.assertNotIn("timeline", unchanged)
+        self.assertNotIn("api_key", json.dumps(unchanged))
+
+    def test_list_pages_skip_documents_after_upgrade_and_after_generation(self):
+        rid = self.seed(time.time()-1, library=True)
+        legacy = self.seed(time.time()-2)
+        with self.monitor.db() as db:
+            db.execute("UPDATE runs SET output='', tests=? WHERE id=?",
+                       (json.dumps({"old": {"output": "<html>legacy</html>"}}), legacy))
+        m = Monitor(self.folder.name, model_call=lambda *_: ("<html>new</html>", {}, "fixture"))
+        m.save(dict(protocol="chat", base_url="https://example.com/v1", api_key="fixture", model="test"))
+        new = m.run_once()
+        wait_for_worker(m)
+        with patch("server.run_output", side_effect=AssertionError("read an indexed document")):
+            m.set_favorite(rid, True)
+            for rows in (m.runs(), m.state()["timeline"], m.gallery(group_by="date")["items"], m.history()["items"]):
+                self.assertEqual([row["id"] for row in rows], [new, legacy, rid])
+                self.assertTrue(all(row["has_html"] for row in rows))
+                self.assertTrue(rows[-1]["has_svg"])
+                self.assertFalse(any({"output", "tests", "svg", "prompt", "indexed_html"} & row.keys() for row in rows))
+            self.assertEqual(m.cleanup_empty_runs()["deleted"], 0)
+            Monitor(self.folder.name)
+        with m.db() as db:
+            db.execute("UPDATE runs SET output='changed', tests='{}' WHERE id=?", (legacy,))
+        self.assertFalse(m.history()["items"][1]["has_html"])
+        self.assertEqual(m.cleanup_empty_runs()["ids"], [legacy])
+        m.delete_runs([new])
+        with m.db() as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT run_id FROM run_previews")], [rid])
+
+    def test_html_extraction_keeps_the_first_document_intact(self):
+        first = "<!DOCTYPE HTML>\n<HTML lang='zh'><body>one</body></HTML >"
+        self.assertEqual(extract_html("prefix " + first + "<html>two</html>"), first)
+        self.assertEqual(extract_html("<html>" * 10000), "")
+        self.assertEqual(extract_html("<htmlish>other</html>"), "")
+
+    def test_unreadable_legacy_output_does_not_block_startup_or_get_cleaned(self):
+        rid = self.seed(time.time()-1)
+        with self.monitor.db() as db:
+            db.execute("UPDATE runs SET output='',tests='{',usage='{' WHERE id=?", (rid,))
+        m = Monitor(self.folder.name)
+        self.assertEqual(m.history()["items"][0]["usage"], {})
+        self.assertEqual(m.cleanup_empty_runs()["deleted"], 0)
+        self.assertEqual(m.gallery()["total"], 1)
 
     def test_gallery_svg_selection_and_paging_consider_legacy_and_library_assets(self):
         ids = [self.seed(time.time()-i, svg="<svg/>" if i%2 else "", library=i%2==0) for i in range(15)]

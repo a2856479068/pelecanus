@@ -32,7 +32,8 @@ from codex_runner import call_codex, login_status, available_models, CodexAccoun
 from codex_sync import AccountSync
 from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request
 from run_queries import (GALLERY_GROUPS, LIST_SELECT, account_filter, account_options, gallery_page,
-                         install_outcome_triggers, install_run_indexes, live_timeline, probe_stats, request_status)
+                         install_outcome_triggers, install_preview_index, install_run_indexes,
+                         live_timeline, request_stats, request_status)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
@@ -434,10 +435,27 @@ def inspect_svg(output):
     return svg, checks, ""
 
 
+HTML_START = re.compile(r"(?:<!doctype\s+html\s*>\s*)?<html\b", re.I)
+HTML_END = re.compile(r"</html\s*>", re.I)
+
+
 def extract_html(output):
     """Keep the generated document intact; the preview response isolates it."""
-    match = re.search(r"(?:<!doctype\s+html\s*>\s*)?<html\b[\s\S]*?</html\s*>", output or "", re.I)
-    return match.group() if match else ""
+    start = HTML_START.search(output or "")
+    end = start and HTML_END.search(output, start.end())
+    return output[start.start():end.end()] if end else ""
+
+
+def run_output(row):
+    output = row["output"]
+    if not output and row["tests"]:
+        tests = json.loads(row["tests"])
+        if isinstance(tests, dict):
+            output = next((case["output"] for case in tests.values()
+                           if isinstance(case, dict) and case.get("output")), "")
+    if output and not isinstance(output, str):
+        raise ValueError("历史作品格式无效")
+    return redact(output or "", {"base_url": row["base_url"]})
 
 
 class SVGDocumentAssets(HTMLParser):
@@ -799,7 +817,8 @@ class Monitor:
             db.execute("CREATE INDEX IF NOT EXISTS runs_node ON runs(node_id,id)")
             db.execute("""INSERT OR IGNORE INTO image_library (run_id, content_type, svg, created)
                          SELECT id, 'image/svg+xml', svg, COALESCE(finished, started)
-                         FROM runs WHERE length(COALESCE(svg, '')) > 0""")
+                         FROM runs r WHERE NOT EXISTS (SELECT 1 FROM image_library WHERE run_id=r.id)
+                         AND COALESCE(svg, '')!=''""")
             db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (json.dumps(DEFAULTS),))
             saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
             config = normalized_settings(saved_config)
@@ -857,6 +876,7 @@ class Monitor:
                     run_outcomes.status != CASE WHEN r.status IN ('passed','invalid','success') THEN 'success'
                     WHEN r.status IN ('running','queued','cancelled') THEN r.status ELSE 'error' END)""")
             install_outcome_triggers(db)
+            install_preview_index(db, lambda row: bool(extract_html(run_output(row))))
             install_run_indexes(db)
         os.chmod(self.path, 0o600)
 
@@ -1021,19 +1041,23 @@ class Monitor:
 
     def settings(self, public=False):
         with self.db() as db:
-            saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
-            config = normalized_settings(saved_config)
-            group = db.execute('SELECT * FROM node_groups WHERE id=?', (config['active_group_id'],)).fetchone()
-            members = self._selected_nodes(db, config)
-            node = members[0] if members else db.execute("SELECT * FROM nodes WHERE active=1").fetchone()
-            config.update({key: node[key] for key in NODE_FIELDS})
-            group_name = db.execute("SELECT name FROM node_groups WHERE id=?", (node["group_id"],)).fetchone()[0] if node["group_id"] else ""
-            config.update(active_node_id=node["id"], node_name=redact(node["name"], config), group_id=node["group_id"], group_name=group_name)
-            config.update(schedule_mode='groups', active_group_name=group['name'] if group else '',
-                          group_ready=bool(members), group_requires_codex=any(n['protocol']=='codex' for n in members),
-                          group_schedule_version=2)
-            if group:
-                config['interval_seconds'] = group['interval_seconds']
+            db.execute("BEGIN")
+            return self._settings(db, public)
+
+    def _settings(self, db, public=False):
+        saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
+        config = normalized_settings(saved_config)
+        group = db.execute('SELECT * FROM node_groups WHERE id=?', (config['active_group_id'],)).fetchone()
+        members = self._selected_nodes(db, config)
+        node = members[0] if members else db.execute("SELECT * FROM nodes WHERE active=1").fetchone()
+        config.update({key: node[key] for key in NODE_FIELDS})
+        group_name = db.execute("SELECT name FROM node_groups WHERE id=?", (node["group_id"],)).fetchone()[0] if node["group_id"] else ""
+        config.update(active_node_id=node["id"], node_name=redact(node["name"], config), group_id=node["group_id"], group_name=group_name)
+        config.update(schedule_mode='groups', active_group_name=group['name'] if group else '',
+                      group_ready=bool(members), group_requires_codex=any(n['protocol']=='codex' for n in members),
+                      group_schedule_version=2)
+        if group:
+            config['interval_seconds'] = group['interval_seconds']
         if public:
             config["probe_available"] = self.probes.call is not None
             key = config.pop("api_key")
@@ -1320,7 +1344,7 @@ class Monitor:
         return self.settings(public=True)
 
     def _run_config(self, db, node_id):
-        config = self.settings()
+        config = self._settings(db)
         if node_id is None:
             members = self._selected_nodes(db, config)
             if not members:
@@ -1429,7 +1453,7 @@ class Monitor:
         """Start the selected group's schedule immediately."""
         with self.lock, self.db() as db:
             self.check_page_presence()
-            config = self.settings()
+            config = self._settings(db)
             self._require_schedule_account(config)
             self._arm_page_watch()
             if self.preparing or any(event.is_set() for event in self.run_cancellations.values()):
@@ -1447,7 +1471,7 @@ class Monitor:
     def stop_testing(self, reason=''):
         """Pause future tests, drop queued work, and cancel the active request."""
         with self.lock, self.db() as db:
-            config = self.settings()
+            config = self._settings(db)
             config.update(enabled=False, next_run=None, pause_reason=reason)
             if self.preparing:
                 self.preparing.set()
@@ -1515,6 +1539,7 @@ class Monitor:
         config = dict(config, _cancel_event=cancel_event, _usage_run_id=run_id,
                       _usage_ledger_path=str(self.path.parent / 'codex-usage.sqlite3'))
         result = perform_test(config, prompt, self.model_call)
+        has_html = result["status"] == "success" and bool(extract_html(result["output"]))
         with self.lock, self.db() as db:
             # A stop request wins any race with a late upstream response. The
             # worker may still be unwinding, but it cannot resurrect the run.
@@ -1537,6 +1562,7 @@ class Monitor:
             db.execute("UPDATE runs SET status=?,finished=?,output=?,svg=?,checks='{}',error=?,usage=?,returned_model=?,tests='{}' WHERE id=? AND status='running'",
                        (result["status"], result["finished"], result["output"], result["svg"], result["error"],
                         json.dumps(result["usage"]), result["returned_model"], run_id))
+            db.execute("INSERT INTO run_previews(run_id,has_html) VALUES (?,?)", (run_id, has_html))
             self.run_cancellations.pop(run_id, None)
             # Persist the outcome and automatic pause in the same transaction,
             # under the scheduler lock, before another request can be submitted.
@@ -1545,7 +1571,7 @@ class Monitor:
                 self._pause_for_account(db, result['error'])
             current = self._schedule_after_finish(db, result["finished"])
             if (self.probes.call is not None and current["probe_enabled"] and result["status"] == "success"
-                    and (result["svg"] or extract_html(result["output"]))):
+                    and (result["svg"] or has_html)):
                 self.probes.enqueue(db, run_id)
 
     def prepare_guest(self, values):
@@ -1680,7 +1706,7 @@ class Monitor:
                                             for client in self.page_clients.values()):
                 return None
             with self.db() as db:
-                settings = self.settings()
+                settings = self._settings(db)
                 if not settings["enabled"]:
                     self.schedule_round.clear()
                     return None
@@ -1787,24 +1813,14 @@ class Monitor:
                     accounts=accounts, models=models, groups=groups, prompts=prompts)
 
     def stats(self, now=None, *, include_probe=True):
-        since = (time.time() if now is None else now) - 86400
         with self.db() as db:
             db.execute("BEGIN")
-            extra = {"probe": probe_stats(db, since)} if include_probe else {}
-            counts = {row["status"]: row["n"] for row in db.execute(
-                "SELECT status,count(*) AS n FROM run_outcomes WHERE started>=? GROUP BY status", (since,))}
-            enabled_nodes = db.execute("SELECT COUNT(*) FROM nodes n LEFT JOIN node_groups g ON g.id=n.group_id "
-                                       "WHERE n.enabled=1 AND (n.group_id IS NULL OR g.enabled=1) "
-                                       "AND (n.protocol='codex' OR length(trim(n.api_key))>0)").fetchone()[0]
-        success, failed = counts.get("success", 0), counts.get("error", 0)
-        completed = success + failed
-        # The displayed total and success-rate denominator use the same outcomes.
-        # Cancelled and unfinished requests remain separate diagnostic counts.
-        return dict(window_hours=24, total=completed, success=success,
-                    completed=completed, failed=failed, cancelled=counts.get("cancelled", 0),
-                    running=counts.get("running", 0) + counts.get("queued", 0),
-                    rate=round(success / completed * 100, 1) if completed else None,
-                    enabled_nodes=enabled_nodes, **extra)
+            metrics = request_stats(db, (time.time() if now is None else now) - 86400, include_probe)
+            metrics["enabled_nodes"] = db.execute(
+                "SELECT COUNT(*) FROM nodes n LEFT JOIN node_groups g ON g.id=n.group_id "
+                "WHERE n.enabled=1 AND (n.group_id IS NULL OR g.enabled=1) "
+                "AND (n.protocol='codex' OR length(trim(n.api_key))>0)").fetchone()[0]
+            return metrics
 
     def retry_run(self, run_id):
         with self.db() as db:
@@ -1872,8 +1888,15 @@ class Monitor:
             # Selection and deletion share the transaction/worker lock, so a
             # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = [row['id'] for row in db.execute(LIST_SELECT + where)
-                   if not self.serialize(row)['has_html']]
+            ids = []
+            for row in db.execute(LIST_SELECT + where + " AND COALESCE(p.has_html,0)=0"):
+                if row["indexed_html"] is None:
+                    try:
+                        if extract_html(run_output(row)):
+                            continue
+                    except (ValueError, TypeError, RecursionError):
+                        continue
+                ids.append(row["id"])
             # Small batches avoid SQLite's parameter limit on large galleries.
             for offset in range(0, len(ids), 500):
                 batch = ids[offset:offset + 500]
@@ -1992,17 +2015,24 @@ class Monitor:
         result.pop("library_created", None)
         result["filename"] = run_filename(result)
         config = {"base_url": result["base_url"]}
-        tests = json.loads(result.pop("tests", "{}"))
-        if not result.get("output") and isinstance(tests, dict):
-            result["output"] = next((test.get("output", "") for test in tests.values() if test.get("output")), "")
+        indexed_html = result.pop("indexed_html", None)
+        if indexed_html is None:
+            try:
+                result["output"] = run_output(result)
+            except (ValueError, TypeError, RecursionError):
+                result["output"] = ""
+        result.pop("tests", None)
         result["status"] = request_status(result.get("status"))
         if result["status"] == "success":
             result["error"] = ""
-        for key in ("output", "error", "returned_model", "model"):
+        for key in ("error", "returned_model", "model"):
             result[key] = redact(result.get(key) or "", config)
-        result["has_html"] = bool(extract_html(result.get("output")))
+        result["has_html"] = bool(indexed_html) if indexed_html is not None else bool(extract_html(result["output"]))
         result["base_url"] = mask_url(result["base_url"])
-        result["usage"] = json.loads(result.get("usage") or "{}")
+        try:
+            result["usage"] = json.loads(result.get("usage") or "{}")
+        except (ValueError, TypeError, RecursionError):
+            result["usage"] = {}
         result.pop('usd_test', None)  # Ignore retired estimates in legacy databases.
         for key in ("checks", "test_version", "scene", "nonce", "test_type"):
             result.pop(key, None)
@@ -2019,46 +2049,42 @@ class Monitor:
     def state(self, timeline_tag=None, *, include_prompts=False):
         # All scheduling mutations use this same lock. Return one coherent
         # database snapshot, never a client-side guess of the current state.
-        with self.lock:
-            return self._state_snapshot(timeline_tag, include_prompts)
-
-    def _state_snapshot(self, timeline_tag, include_prompts=False):
-        now = time.time()
-        with self.db() as db:
+        with self.lock, self.db() as db:
             db.execute("BEGIN")
-            if timeline_tag is None:  # Preserve full metadata for existing API clients.
-                rows = db.execute(LIST_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,))
-                timeline = dict(timeline=[self.serialize(r) for r in rows])
-            else:
-                timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
-            running = db.execute("SELECT id,node_id FROM runs WHERE status='running'").fetchone()
-        metrics = self.stats(now, include_probe=include_prompts)
-        settings = self.settings(public=True)
+            return self._state_snapshot(db, timeline_tag, include_prompts)
+
+    def _state_snapshot(self, db, timeline_tag, include_prompts):
+        now = time.time()
+        if timeline_tag is None:  # Preserve full metadata for existing API clients.
+            rows = db.execute(LIST_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,))
+            timeline = dict(timeline=[self.serialize(r) for r in rows])
+        else:
+            timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
+        running = db.execute("SELECT id,node_id FROM runs WHERE status='running'").fetchone()
+        metrics = request_stats(db, now-86400, include_prompts)
+        settings = self._settings(db, public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
         if include_prompts and settings["probe_available"]:
             public["probe_enabled"] = settings["probe_enabled"]
-        with self.lock:
-            queued_counts = Counter(self.scheduled_queue)
-            queued_ids = list(queued_counts)
-            stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
-        with self.db() as db:
-            editing = group_schedule.edit_state(self, settings, running)
-            active = settings["active_prompt_id"]
-            prompt_name = db.execute("SELECT name FROM prompt_presets WHERE id=?", (active,)).fetchone()[0]
-            if include_prompts:
-                timeline["prompts"] = prompt_store.presets(db, active, summary=True)
-            queued_rows = {row['id']: row for row in db.execute(
-                f"SELECT id,model,effort FROM nodes WHERE id IN ({','.join('?' for _ in queued_ids)})", queued_ids
-            ).fetchall()} if queued_ids else {}
-            queued_nodes = [f"{queued_rows[node_id]['model']} · {queued_rows[node_id]['effort']} ×{count}"
-                            for node_id, count in queued_counts.items() if node_id in queued_rows]
-        account = self.codex_snapshot()
+        queued_counts = Counter(self.scheduled_queue)
+        stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
+        editing = group_schedule.edit_state(self, settings, running)
+        active = settings["active_prompt_id"]
+        prompt_name = db.execute("SELECT name FROM prompt_presets WHERE id=?", (active,)).fetchone()[0]
+        if include_prompts:
+            timeline["prompts"] = prompt_store.presets(db, active, summary=True)
+        groups = list(group_schedule.read_groups(db).values())
+        members = {node['id']: node for group in groups for node in group['members']} if queued_counts else {}
+        queued_nodes = [f"{members[node_id]['model']} · {members[node_id]['effort']} ×{count}"
+                        for node_id, count in queued_counts.items() if node_id in members]
+        row = db.execute("SELECT account, json_array_length(models) AS model_count FROM codex_sync WHERE id=1").fetchone()
+        account = json.loads(row["account"]) if row else {}
         auto = None
         if account.get('identity_source') == 'auto_sync':
             auto = ('pending' if account.get('error_code') == 'sync_pending'
-                    else 'ready' if account.get('logged_in') and account['models'] else 'failed')
+                    else 'ready' if account.get('logged_in') and row['model_count'] else 'failed')
         return dict(active_prompt_id=active, active_prompt_name=prompt_name,
-                    settings=public, groups=self.groups(), group_edit=editing, server_time=now, page_presence_required=True, page_presence_transport='stream',
+                    settings=public, groups=groups, group_edit=editing, server_time=now, page_presence_required=True, page_presence_transport='stream',
                     auto_sync=auto, auto_sync_id=f'{self.timeline_epoch}-{self.account_revision}' if auto else None,
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
