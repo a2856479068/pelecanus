@@ -32,7 +32,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r app\requirements.txt
 ```
 
-之后双击 `start.bat` 即可启动，也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。使用默认本机地址时，打开首页即可使用全部管理功能，无需设置网页密码。默认生成鹈鹕 SVG 动画 HTML，自动检测关闭，避免意外消耗额度。
+之后双击 `start.bat` 即可启动，也可以在 PowerShell 中运行 `.\start.bat` 或 `.\start.ps1`。启动脚本优先使用项目的 `.venv`，否则使用系统 Python。默认个人模式无需网页密码。启动时循环保持暂停。本机画后检测默认开启，会额外消耗额度，可在首次生成前到「设置 → 请求与访客」关闭并保存。
 
 本机启动时先尝试绑定 `127.0.0.1:18765`。如果首选端口被占用或被 Windows 保留，系统会分配一个可用端口。控制台会显示本次实际的画廊和管理地址，浏览器在服务就绪后自动打开画廊。直接运行 `app/server.py` 也一样。启动失败或同一数据目录已有实例运行时，不会再打开页面。
 
