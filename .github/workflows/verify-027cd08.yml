@@ -1,0 +1,66 @@
+name: Verify Pelican preview 4f6c28d
+on:
+  push:
+    branches: [fix/preview-16-10]
+    paths: [.github/workflows/verify-027cd08.yml]
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'a2856479068/pelecanus' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PELICAN_OPEN_BROWSER: '0'
+      CANDIDATE: '4f6c28d2d72430b51f76e526804a942555aa1053'
+      BASE: '3b05d2243b5b7a88cc2aadb8f842d2ba61bed4c3'
+    steps:
+      - name: Check out the exact integration tree without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin https://github.com/a2856479068/pelecanus.git
+          git fetch --no-tags origin refs/heads/fix/preview-16-10
+          git checkout --quiet --detach "$CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = '5d1c90f220e87c256b19ffd2083a9fe23bc3eb87'
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' AGENTS.md app/web/gallery.css app/web/previews.js tests/test_previews.cjs)"
+          git diff --check "$BASE" HEAD
+          git diff --shortstat "$BASE" HEAD
+          git rev-parse HEAD 'HEAD^{tree}'
+      - name: Prepare isolated browser and Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip --disable-pip-version-check install -q -r app/requirements-gif.txt
+          node --version
+          npm install --prefix "$RUNNER_TEMP/node" --ignore-scripts --no-fund --no-audit playwright@1
+          mkdir -p "$RUNNER_TEMP/fixtures" "$RUNNER_TEMP/screenshots"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          echo "PELICAN_TEST_BROWSER=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "PELICAN_TEST_OUTPUT=$RUNNER_TEMP/screenshots" >> "$GITHUB_ENV"
+          echo "TMPDIR=$RUNNER_TEMP/fixtures" >> "$GITHUB_ENV"
+          test -x "$(command -v google-chrome)"
+      - name: Full Python gate with isolated model fixtures
+        run: python -B -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Live sync gate
+        run: node --test tests/test_live_sync.cjs
+      - name: Browser integration in headless Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in tests/test_*.cjs; do
+            if [[ "$test" == tests/test_live_sync.cjs ]]; then continue; fi
+            echo "Running $test"
+            node "$test"
+          done
+      - name: Confirm clean checkout
+        run: |
+          git diff --check
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
