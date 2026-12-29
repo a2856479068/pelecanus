@@ -94,9 +94,3 @@
 *.bak
 *.zip
 *.tar*
-
-!/.github/
-/.github/*
-!/.github/workflows/
-/.github/workflows/*
-!/.github/workflows/verify-027cd08.yml
