@@ -178,6 +178,53 @@ window.PelicanUI = (() => {
   }
   $('show-gallery').onclick = () => switchView(false);
   $('show-history').onclick = () => switchView(true);
+
+  // A live refresh can arrive while a menu, checkbox or embedded animation is
+  // in use. Keep unchanged DOM nodes, including their focus and native state.
+  const rendered = new WeakMap();
+  function reconcileRows(parent, rows, context, render, update, heading) {
+    const previous = new Map();
+    for (const node of parent.children) {
+      const key = rendered.get(node);
+      if (key) previous.set(key.id, node);
+    }
+    const template = document.createElement('template');
+    const next = [];
+    for (const row of rows) {
+      const title = heading?.(row);
+      if (title) next.push(title);
+      const old = previous.get(row.id);
+      const before = rendered.get(old);
+      const signature = JSON.stringify([context, row]);
+      if (before?.signature === signature) {
+        next.push(old);
+        continue;
+      }
+      template.innerHTML = render(row);
+      const fresh = template.content.firstElementChild;
+      const node = old && before.row.started === row.started ? update(old, fresh, before, row) : fresh;
+      rendered.set(node, {id:row.id, context, row, signature});
+      next.push(node);
+    }
+    const keep = new Set(next);
+    for (const node of [...parent.children]) if (!keep.has(node)) node.remove();
+    let cursor = parent.firstElementChild;
+    for (const node of next) {
+      if (node === cursor) cursor = cursor.nextElementSibling;
+      else if (node.parentElement === parent && parent.moveBefore) parent.moveBefore(node, cursor);
+      else parent.insertBefore(node, cursor);
+    }
+  }
+
+  function focusPage(view, target) {
+    if (view.hidden || document.querySelector('dialog[open]')) return;
+    const focus = document.activeElement;
+    if (focus !== document.body && !focus.closest('.gallery-pagination')) return;
+    const select = view.classList.contains('selecting') && view.querySelector('input[type=checkbox]:enabled');
+    (select || view.querySelector(target))?.focus({preventScroll:true});
+    $('workspace').scrollIntoView({block:'start'});
+  }
+
   function confirmAction(title, description, action) {
     const dialog = $('confirm-action');
     if (dialog.open) return Promise.resolve(false);
@@ -193,5 +240,5 @@ window.PelicanUI = (() => {
       dialog.showModal();
     });
   }
-  return {renderFilters, switchView, setBatch, closeFilters, confirmAction};
+  return {renderFilters, switchView, setBatch, closeFilters, confirmAction, reconcileRows, focusPage};
 })();

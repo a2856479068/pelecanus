@@ -1661,7 +1661,7 @@ class Monitor:
         return self.execute_guest(config, published)
 
     @staticmethod
-    def guest_view(result):
+    def guest_view(result, *, summary=False):
         public = dict(result)
         tests = public.pop("tests", {})
         if not public.get("output") and isinstance(tests, dict):
@@ -1679,12 +1679,17 @@ class Monitor:
             public["error"] = guest_error(old_error)
         for key in ("scene", "nonce", "test_type", "checks"):
             public.pop(key, None)
+        if summary:
+            public.pop("output", None)
+            public.pop("prompt", None)
         return public
 
-    def guest_results(self):
+    def guest_results(self, *, summary=False):
         with self.db() as db:
-            rows = db.execute("SELECT result FROM guest_results WHERE created>=? OR json_extract(result,'$.status') IN ('queued','running') ORDER BY created DESC",(time.time()-3600,)).fetchall()
-        results = [self.guest_view(json.loads(row[0])) for row in rows]
+            rows = db.execute("""SELECT result FROM guest_results
+                WHERE created>=? OR json_extract(result,'$.status') IN ('queued','running')
+                ORDER BY created DESC""", (time.time()-3600,))
+            results = [self.guest_view(json.loads(row[0]), summary=summary) for row in rows]
         queued = sorted((r for r in results if r['status'] == 'queued'), key=lambda r:(r['submitted'],r['id']))
         for position, result in enumerate(queued, 1):
             result['queue_position'] = position
@@ -1997,6 +2002,17 @@ class Monitor:
                                **({"probe": metrics["probe"]} if include_prompts else {})))
 
 
+WEB_ROUTES = {
+    "/": "index.html", "/admin": "admin.html", "/admin/": "admin.html",
+    "/admin/records": "records.html", "/admin/records/": "records.html",
+    **{"/" + name: name for name in (
+        "admin.js", "groups.js", "prompts.js", "records.js", "privacy.js", "live.js",
+        "previews.js", "gif-export.js", "app.js", "gallery.js", "details.js", "guests.js",
+        "style.css", "ui.css", "ui.js", "gallery.css", "favicon.svg",
+    )},
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -2115,7 +2131,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"configured": monitor.password_configured(), "setup_allowed": self.local_setup(),
                                   "authenticated": self.authorized(), "personal_mode": self.personal_mode})
             if url.path == "/api/guest/results":
-                return self.send(monitor.guest_results())
+                return self.send(monitor.guest_results(summary=parse.parse_qs(url.query).get("summary") == ["1"]))
             guest_match = re.fullmatch(r"/api/guest/results/([0-9a-f]{24})(/svg|/html)?",url.path)
             if guest_match:
                 with monitor.db() as db:
@@ -2123,7 +2139,7 @@ class Handler(BaseHTTPRequestHandler):
                 if row:
                     result = json.loads(row[0])
                     if not guest_match[2]:
-                        return self.send(monitor.guest_view(result))
+                        return self.send(monitor.guest_view(result, summary=parse.parse_qs(url.query).get("summary") == ["1"]))
                     if guest_match[2] == "/html":
                         if html := extract_html(result.get("output")):
                             if parse.parse_qs(url.query).get("preview") == ["1"]:
@@ -2229,8 +2245,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not match[2]:
                         return self.send(monitor.serialize(row, detail=True, include_account=self.authorized()))
             return self.send({"error": "未找到记录"}, status=404)
-        files = {"/": "index.html", "/admin": "admin.html", "/admin/": "admin.html", "/admin/records": "records.html", "/admin/records/": "records.html", "/admin.js": "admin.js", "/groups.js": "groups.js", "/prompts.js": "prompts.js", "/records.js": "records.js", "/privacy.js": "privacy.js", "/live.js": "live.js", "/previews.js": "previews.js", "/gif-export.js": "gif-export.js", "/app.js": "app.js", "/gallery.js": "gallery.js", "/style.css": "style.css", "/ui.css": "ui.css", "/ui.js": "ui.js", "/gallery.css": "gallery.css", "/favicon.svg": "favicon.svg"}
-        name = files.get(url.path)
+        name = WEB_ROUTES.get(url.path)
         if name:
             types = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}
             data = (ROOT / "web" / name).read_bytes()

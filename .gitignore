@@ -43,6 +43,8 @@
 !/app/web/records.html
 !/app/web/app.js
 !/app/web/gallery.js
+!/app/web/details.js
+!/app/web/guests.js
 !/app/web/live.js
 !/app/web/admin.js
 !/app/web/groups.js

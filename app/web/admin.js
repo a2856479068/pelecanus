@@ -109,9 +109,7 @@ function clearWorkspace() {
     $(id).replaceChildren();
   }
   void toggleSettings(false);
-  if ($('detail-dialog').open) $('detail-dialog').close();
-  detailSequence++;
-  $('detail-body').replaceChildren();
+  PelicanDetails.close();
   PelicanRecords.clear();
   PelicanUI.switchView(false);
   document.querySelector('.maintenance').open = false;

@@ -18,6 +18,8 @@
     <script defer src="/admin.js"></script>
     <script defer src="/records.js"></script>
     <script defer src="/gallery.js"></script>
+    <script defer src="/details.js"></script>
+    <script defer src="/guests.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/gif-export.js"></script>
   </head>
@@ -33,7 +35,7 @@
             <div><strong>本机 Codex</strong><p id="gallery-account-status" role="status"></p><p class="field-note">切换登录账号后请重新同步。</p></div>
           </details>
           <button class="button managed" id="gallery-sync-account">同步账号</button>
-          <button class="button" id="guest-open" data-dialog="guest-dialog" hidden>访客生成</button>
+          <button class="button" id="guest-open" aria-haspopup="dialog" hidden>访客生成</button>
           <button class="button primary" id="login-button" hidden>登录</button>
           <button class="button managed" id="gallery-logout" hidden>退出</button>
         </div>
@@ -261,8 +263,8 @@
             <div class="filter-chips"></div>
           </div>
           <div class="gallery-selection selection" hidden aria-label="批量管理作品"><label class="gallery-select-all"><input type="checkbox" id="select-page-runs"> 全选本页</label><button class="button secondary" id="select-all-runs" type="button">全选筛选结果</button><span id="selected-run-count" role="status" aria-live="polite">已选 0 项</span><button class="button secondary" id="clear-run-selection" disabled>清空选择</button><button class="button secondary delete-art-button" id="delete-selected-runs" disabled>删除所选</button><span id="gallery-auth-state" class="field-note">管理登录后可收藏和删除</span></div>
-          <p id="gallery-refresh-status" class="field-note" role="status" aria-live="polite" hidden></p>
-          <div id="empty-state" class="empty-state">
+          <p id="gallery-refresh-status" class="request-status" role="status">正在读取作品…</p>
+          <div id="empty-state" class="empty-state" hidden>
             <svg class="empty-art" viewBox="0 0 320 180" aria-hidden="true"><ellipse cx="161" cy="159" rx="100" ry="7" fill="#e7ece9"/><g fill="none" stroke="#819990" stroke-width="3"><circle cx="100" cy="122" r="30"/><circle cx="223" cy="122" r="30"/></g><g fill="none" stroke="#63a18b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M100 122l34-49 31 49H100l28-35h71l24 35-31-66h17"/><path d="M128 73h19"/><circle cx="164" cy="122" r="5"/></g><path d="M125 60c-6-28 28-43 46-26 10 10 5 28-3 43-12 6-36 4-43-17z" fill="#fff" stroke="#819990" stroke-width="2"/><path d="M141 54q-12 22 18 17" fill="#e1ece5" stroke="#819990" stroke-width="2"/><path d="M164 39c-7-15 1-29 13-25 12 4 9 17 8 24" fill="white" stroke="#819990" stroke-width="2"/><path d="M184 29l49 10-49 7z" fill="#edbd77" stroke="#c89e63" stroke-width="2"/><circle cx="179" cy="25" r="2" fill="#293f37"/><path d="M151 80l13 18-10 20m8-3 10 3" fill="none" stroke="#c89e63" stroke-width="3" stroke-linecap="round"/><path d="M252 59h16m-8 9h20M63 82h18m-26 8h17" stroke="#d0dcd6" stroke-width="2" stroke-linecap="round"/></svg>
             <h3>暂无作品</h3><p>生成的作品会出现在这里。</p>
           </div>
@@ -289,7 +291,17 @@
           </div>
           <div class="history-toolbar selection" hidden><label><input id="history-select-page" type="checkbox">全选本页</label><button id="history-select-all" class="button secondary" type="button">全选筛选结果</button><span id="history-selection" role="status">已选 0 项</span><button id="history-clear" class="button secondary" type="button" disabled>清空选择</button><button id="history-delete" class="button secondary delete-art-button" type="button" disabled>删除所选</button></div>
           <p id="history-message" class="form-message" role="status" aria-live="polite"></p>
-          <div id="admin-run-history" class="admin-run-history"></div>
+          <p id="history-refresh-status" class="request-status" role="status" hidden></p>
+          <div id="admin-run-history" class="admin-run-history">
+            <table class="records-table" aria-label="生成记录" hidden>
+              <thead><tr><th scope="col">记录</th><th scope="col">账号</th><th scope="col">模型 / 强度</th><th scope="col">循环组 / 提示词</th><th scope="col">结果</th><th scope="col">操作</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+            <div id="history-empty" class="history-empty" hidden>
+              <span>暂无生成记录</span>
+              <button class="button" type="button" data-reset-filters hidden>清除筛选</button>
+            </div>
+          </div>
           <nav class="gallery-pagination" aria-label="记录分页"><button id="history-previous" class="button secondary" type="button" disabled>上一页</button><span id="history-page" role="status">第 1 / 1 页</span><button id="history-next" class="button secondary" type="button" disabled>下一页</button></nav>
         </section>
       </section>
@@ -336,7 +348,18 @@
         <section class="guest-results" aria-labelledby="guest-results-title"><h3 id="guest-results-title">访客生成结果 <span id="guest-count">0</span></h3><p id="guest-refresh-status" class="field-note" role="status" hidden></p><p id="guest-empty" class="field-note">暂无访客生成结果</p><div id="guest-results" aria-live="polite" tabindex="0" aria-label="最近访客生成结果"></div></section>
       </section>
     </dialog>
-    <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-head"><div><h2 id="detail-title">检测记录</h2></div><button class="icon-button" id="close-detail" aria-label="关闭详情">×</button></div><div id="detail-body"></div></dialog>
+    <dialog id="detail-dialog" aria-labelledby="detail-title">
+      <div class="dialog-head">
+        <h2 id="detail-title" aria-live="polite">作品详情</h2>
+        <div class="detail-pager" role="group" aria-label="切换当前列表中的记录" hidden>
+          <button type="button" class="icon-button" id="detail-prev" aria-label="上一条" title="上一条（←）" aria-keyshortcuts="ArrowLeft">‹</button>
+          <span id="detail-position"></span>
+          <button type="button" class="icon-button" id="detail-next" aria-label="下一条" title="下一条（→）" aria-keyshortcuts="ArrowRight">›</button>
+        </div>
+        <button class="icon-button" id="close-detail" type="button" aria-label="关闭详情" autofocus>×</button>
+      </div>
+      <div id="detail-body"></div>
+    </dialog>
     <dialog id="delete-auth-dialog" aria-labelledby="delete-auth-title"><form id="delete-auth-form"><h2 id="delete-auth-title">删除所选作品</h2><p id="delete-auth-description"></p><p id="delete-auth-error" class="form-message error" role="status" aria-live="polite"></p><div class="delete-auth-actions"><button class="button secondary" type="button" id="delete-auth-cancel" autofocus>取消</button><button type="button" class="button primary" id="delete-login-link" hidden>重新登录</button><button class="button danger" type="submit" id="delete-auth-submit">确认删除</button></div></form></dialog>
   </body>
 </html>

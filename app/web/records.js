@@ -1,5 +1,6 @@
 window.PelicanRecords = (() => {
   let busy = false, testingState = null, runHistory = [], liveSignature = '';
+  let shownFilters = null, historyController, historyRetryTimer, renderedAccount;
   let historyPage = 1, historyPages = 1, historyTotal = 0, historyLoading = false, historySelecting = false, historySequence = 0, historySearchTimer;
   const selectedHistory = new Set();
   function updateDatabaseState() {
@@ -21,6 +22,15 @@ window.PelicanRecords = (() => {
     $('history-message').textContent = text;
     $('history-message').classList.toggle('error', error);
   }
+  function readStatus(text = '', error = false) {
+    const status = $('history-refresh-status');
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle('error', error);
+  }
+  function matchesFilters() {
+    return shownFilters === historyQuery(1).toString();
+  }
   function historyOptions(id, items) {
     const select = $(id), current = select.value;
     if (!items.some(item => item.value === current)) items.push({value:current, label:select.selectedOptions[0]?.textContent || current});
@@ -40,7 +50,10 @@ window.PelicanRecords = (() => {
   function updateHistorySelection() {
     const available = runHistory.filter(run => !run.favorite && !['running','queued'].includes(run.status));
     const here = available.filter(run => selectedHistory.has(run.id)).length;
-    const blocked = busy || historyLoading || historySelecting;
+    const matching = matchesFilters();
+    const blocked = busy || !matching || historySelecting;
+    $('admin-run-history').hidden = !matching;
+    $('admin-run-history').setAttribute('aria-busy', String(historyLoading));
     $('history-select-page').checked = available.length > 0 && here === available.length;
     $('history-select-page').indeterminate = here > 0 && here < available.length;
     $('history-select-page').disabled = blocked || !available.length;
@@ -51,12 +64,12 @@ window.PelicanRecords = (() => {
     const elsewhere = selectedHistory.size - here;
     $('history-batch').disabled = blocked;
     $('history-selection').textContent = `已选 ${selectedHistory.size} 项${elsewhere > 0 ? `（其他页 ${elsewhere} 项）` : ''}`;
-    $('history-total').textContent = historyTotal;
-    $('records-content').querySelector('.gallery-pagination').hidden = historyPages <= 1;
+    $('history-total').textContent = matching ? historyTotal : '';
+    $('records-content').querySelector('.gallery-pagination').hidden = !matching || historyPages <= 1;
     $('history-page').textContent = `第 ${historyPage} / ${historyPages} 页 · 共 ${historyTotal} 条`;
-    $('history-previous').disabled = blocked || historyPage <= 1;
-    $('history-next').disabled = blocked || historyPage >= historyPages;
-    $('history-refresh').disabled = blocked;
+    $('history-previous').disabled = blocked || historyLoading || historyPage <= 1;
+    $('history-next').disabled = blocked || historyLoading || historyPage >= historyPages;
+    $('history-refresh').disabled = busy || historySelecting || historyLoading;
     $('records-content').querySelectorAll('[data-select-history]').forEach(input => {
       input.checked = selectedHistory.has(Number(input.dataset.selectHistory));
       input.disabled = blocked || !available.some(run => run.id === Number(input.dataset.selectHistory));
@@ -66,58 +79,80 @@ window.PelicanRecords = (() => {
       button.disabled = blocked || (button.hasAttribute('data-delete-run') && Boolean(runHistory.find(run => run.id === Number(button.dataset.deleteRun))?.favorite)) || (button.hasAttribute('data-retry') && Boolean(testingState?.running || testingState?.preparing || testingState?.stopping));
     });
   }
-  function renderRows() {
-    const signature = JSON.stringify([runHistory, codexFingerprint]);
-    if ($('admin-run-history').dataset.signature !== signature) {
-      $('admin-run-history').dataset.signature = signature;
-      $('admin-run-history').innerHTML = runHistory.length ? `<table class="records-table"><thead><tr><th scope="col">记录</th><th scope="col">账号</th><th scope="col">模型 / 强度</th><th scope="col">循环组 / 提示词</th><th scope="col">结果</th><th scope="col">操作</th></tr></thead><tbody>${runHistory.map(run => {
-        const account = run.protocol !== 'codex' ? 'API 节点' : run.account_label || '账号未记录';
-        const current = run.account_fingerprint && run.account_fingerprint === codexFingerprint;
-        const inProgress = ['running','queued'].includes(run.status);
-        const provider = run.protocol === 'codex' ? '本机 Codex' : run.protocol === 'responses' ? 'Responses' : 'Chat Completions';
-        const source = ({manual:'手动测试', scheduled:'定时测试', retry:'失败重试'})[run.source] || '历史记录';
-        const group = escapeHTML(run.group_name || '历史配置');
-        const prompt = escapeHTML(run.prompt_name || '历史提示词');
-        const identity = escapeHTML(account);
-        const favorite = !inProgress ? `<button class="button favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" aria-label="${run.favorite ? '取消收藏' : '收藏'}记录 #${run.id}">${run.favorite ? '★' : '☆'}</button>` : '';
-        const actions = inProgress ? '' : `<details class="dropdown">
-          <summary class="button" aria-label="记录 #${run.id} 更多操作">•••</summary>
-          <div data-menu>
-            ${run.has_svg ? `<a class="button" href="/api/runs/${run.id}/svg?download=1" download="${escapeHTML(run.filename)}" title="脚本动画请用浏览器单独打开 SVG">下载 SVG</a>
-            <button class="button" data-gif-run="${run.id}">下载 GIF（微信）</button>` : ''}
-            <button class="button delete-art-button" data-delete-run="${run.id}" ${run.favorite ? 'disabled' : ''}>${run.favorite ? '已收藏 · 不可删除' : '删除记录'}</button>
-          </div>
-        </details>`;
-        return `<tr>
-          <td class="record-id"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td>
-          <td class="record-owner"><span title="${identity}">${identity}</span>${current ? '<small>已同步账号</small>' : ''}</td>
-          <td class="record-model"><b title="${escapeHTML(run.model)}">${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
-          <td class="record-source"><span title="${group}">${group}</span><small title="${prompt}">${prompt}</small></td>
-          <td class="record-result"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span>
-            <small data-history-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>
-            ${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}
-          </td>
-          <td class="record-tools"><div class="record-actions">
-            <button class="button" data-history-detail="${run.id}">${run.has_html || run.has_svg ? '查看作品' : '查看记录'}</button>
-            ${run.status === 'error' ? `<button class="button" data-retry="${run.id}" title="将发起一次新请求">重试</button>` : ''}
-            ${favorite}${actions}
-            <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">展开信息</button>
-          </div>
-          <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>提示词 · ${prompt}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
-        </tr>`;
-      }).join('')}</tbody></table>` : '<div class="history-empty">没有符合筛选条件的生成记录。</div>';
+  function renderHistoryRow(run) {
+    const account = run.protocol !== 'codex' ? 'API 节点' : run.account_label || '账号未记录';
+    const current = run.account_fingerprint && run.account_fingerprint === codexFingerprint;
+    const inProgress = ['running','queued'].includes(run.status);
+    const provider = run.protocol === 'codex' ? '本机 Codex' : run.protocol === 'responses' ? 'Responses' : 'Chat Completions';
+    const source = ({manual:'手动测试', scheduled:'定时测试', retry:'失败重试'})[run.source] || '历史记录';
+    const group = escapeHTML(run.group_name || '历史配置');
+    const prompt = escapeHTML(run.prompt_name || '历史提示词');
+    const identity = escapeHTML(account);
+    const favorite = !inProgress ? `<button class="button favorite-button" data-favorite-run="${run.id}" aria-pressed="${Boolean(run.favorite)}" aria-label="${run.favorite ? '取消收藏' : '收藏'}记录 #${run.id}">${run.favorite ? '★' : '☆'}</button>` : '';
+    const actions = inProgress ? '' : `<details class="dropdown">
+      <summary class="button" aria-label="记录 #${run.id} 更多操作">•••</summary>
+      <div data-menu>
+        ${run.has_svg ? `<a class="button" href="/api/runs/${run.id}/svg?download=1" download="${escapeHTML(run.filename)}" title="脚本动画请用浏览器单独打开 SVG">下载 SVG</a>
+        <button class="button" data-gif-run="${run.id}">下载 GIF（微信）</button>` : ''}
+        <button class="button delete-art-button" data-delete-run="${run.id}" ${run.favorite ? 'disabled' : ''}>${run.favorite ? '已收藏 · 不可删除' : '删除记录'}</button>
+      </div>
+    </details>`;
+    return `<tr>
+      <td class="record-id"><label class="record-check"><input type="checkbox" data-select-history="${run.id}" aria-label="选择记录 #${run.id}" ${inProgress || run.favorite ? 'disabled' : ''}><b>#${run.id}</b></label><time>${dateTime(run.started)}</time></td>
+      <td class="record-owner"><span title="${identity}">${identity}</span>${current ? '<small>已同步账号</small>' : ''}</td>
+      <td class="record-model"><b title="${escapeHTML(run.model)}">${escapeHTML(run.model)}</b><small>${escapeHTML(run.effort)} · ${provider}</small></td>
+      <td class="record-source"><span title="${group}">${group}</span><small title="${prompt}">${prompt}</small></td>
+      <td class="record-result"><span class="badge ${escapeHTML(run.status)}">${escapeHTML(labels[run.status] || run.status)}</span>
+        <small data-history-duration="${run.id}">${inProgress ? '已耗时' : '耗时'} ${recordDuration(run)}</small>
+        ${run.error ? `<details class="record-error"><summary>失败原因</summary><p>${escapeHTML(run.error)}</p></details>` : ''}
+      </td>
+      <td class="record-tools"><div class="record-actions">
+        <button class="button" data-history-detail="${run.id}">${run.has_html || run.has_svg ? '查看作品' : '查看记录'}</button>
+        ${run.status === 'error' ? `<button class="button" data-retry="${run.id}" title="将发起一次新请求">重试</button>` : ''}
+        ${favorite}${actions}
+        <button class="button record-expand" aria-expanded="false" aria-controls="meta-${run.id}">展开信息</button>
+      </div>
+      <p class="mobile-meta" id="meta-${run.id}" hidden>账号 · ${identity}${current ? '（已同步）' : ''}<br>循环组 · ${group}<br>提示词 · ${prompt}<br>来源 · ${source} · ${escapeHTML(run.node_name || '历史节点')}</p></td>
+    </tr>`;
+  }
+  function updateRow(old, fresh) {
+    if (old.querySelector('.record-expand').getAttribute('aria-expanded') === 'true') {
+      const button = fresh.querySelector('.record-expand');
+      button.setAttribute('aria-expanded', 'true');
+      button.textContent = '收起信息';
+      fresh.querySelector('.mobile-meta').hidden = false;
     }
+    if (old.querySelector('.record-error[open]')) fresh.querySelector('.record-error')?.setAttribute('open', '');
+    return fresh;
+  }
+  function renderRows() {
+    const table = $('history-rows').closest('table');
+    const empty = $('history-empty');
+    table.hidden = !runHistory.length;
+    empty.hidden = Boolean(runHistory.length);
+    if (!empty.hidden) {
+      const filtered = Boolean($('records-content').querySelector('.filter-chips button'));
+      empty.querySelector('span').textContent = filtered ? '没有符合筛选条件的生成记录。' : '暂无生成记录';
+      empty.querySelector('button').hidden = !filtered;
+    }
+    PelicanUI.reconcileRows($('history-rows'), runHistory, codexFingerprint, renderHistoryRow, updateRow);
+    renderedAccount = codexFingerprint;
     updateHistorySelection();
   }
   async function refreshRuns(page = historyPage) {
     if (!adminAuthenticated) return;
+    clearTimeout(historyRetryTimer);
+    historyRetryTimer = null;
+    historyController?.abort();
+    historyController = new AbortController();
     const sequence = ++historySequence;
     historyLoading = true; updateHistorySelection();
+    if (!matchesFilters()) readStatus('正在读取生成记录…');
     try {
       const signature = testingState ? PelicanLive.timelineKey(testingState) : '';
-      const fresh = await api(`/api/admin/runs?${historyQuery(page)}`, undefined, {signal:AbortSignal.timeout(10000)});
+      const fresh = await api(`/api/admin/runs?${historyQuery(page)}`, undefined, {signal:historyController.signal});
       if (sequence !== historySequence || !adminAuthenticated) return;
-      liveSignature = signature;
+      if (![fresh.items, fresh.accounts, fresh.models, fresh.groups].every(Array.isArray)) throw new Error('记录数据格式无效');
       runHistory = fresh.items;
       historyPage = fresh.page; historyPages = fresh.pages; historyTotal = fresh.total;
       historyOptions('history-account', [{value:'all',label:'全部账号'}, ...fresh.accounts.map(account => ({value:account.value,label:`${account.label}（${account.count} 条）`})), {value:'unknown',label:'账号未记录'}, {value:'api',label:'API 节点'}]);
@@ -126,9 +161,25 @@ window.PelicanRecords = (() => {
       historyOptions('history-group', [{value:'all',label:'全部循环组'}, {value:'single',label:'未分组的历史记录'}, ...fresh.groups.map(group => ({value:group,label:group}))]);
       runHistory.filter(run => run.favorite || ['running','queued'].includes(run.status)).forEach(run => selectedHistory.delete(run.id));
       PelicanUI.renderFilters();
+      shownFilters = historyQuery(1).toString();
       renderRows(); updateDatabaseState();
+      PelicanDetails.syncList(runHistory);
+      liveSignature = signature;
+      readStatus();
+    } catch (error) {
+      if (sequence !== historySequence || !adminAuthenticated) return;
+      const retained = matchesFilters() && runHistory.length ? '当前显示上次读取的记录。' : '';
+      readStatus(`记录更新失败，${error.message}。${retained}正在自动重试。`, true);
+      historyRetryTimer = setTimeout(() => {
+        historyRetryTimer = null;
+        if (sequence === historySequence && !$('records-content').hidden) void refreshRuns(page);
+      }, 2000);
     } finally {
-      if (sequence === historySequence) { historyLoading = false; updateHistorySelection(); }
+      if (sequence === historySequence) {
+        historyController = null;
+        historyLoading = false;
+        updateHistorySelection();
+      }
     }
   }
   async function deleteHistory(ids) {
@@ -139,16 +190,13 @@ window.PelicanRecords = (() => {
     await action(async () => {
       let deleted = 0;
       try {
-        for (let offset = 0; offset < ids.length; offset += 500) {
-          const batch = ids.slice(offset, offset + 500);
-          const result = await api('/api/admin/runs/delete', {ids:batch, account});
-          deleted += result.deleted;
-          batch.forEach(id => { selectedHistory.delete(id); selectedRuns.delete(id); });
+        await deleteBatches(ids, account, count => {
+          deleted = count;
           historyMessage(`已删除 ${deleted} / ${ids.length} 项…`);
-        }
+        });
         historyMessage(`已删除 ${deleted} 项作品及对应记录。`);
       } catch (error) {
-        historyMessage(`已删除 ${deleted} 项；${error.message}。未删除的选择已保留。`, true);
+        historyMessage(`已删除 ${deleted} 项。${error.message}。未删除的选择已保留。`, true);
       } finally { await refreshRuns(); }
     });
   }
@@ -157,18 +205,26 @@ window.PelicanRecords = (() => {
     selectedHistory.clear();
     historyPage = 1;
     historyMessage('');
-    refreshRuns(1).catch(error => historyMessage(error.message, true));
+    void refreshRuns(1);
   }
   ['history-status','history-account','history-model','history-group','history-prompt','history-period','history-favorite'].forEach(id => $(id).addEventListener('change', applyHistoryFilters));
   $('history-search').addEventListener('input', () => {
     clearTimeout(historySearchTimer);
     historySequence++;
+    historyController?.abort();
+    selectedHistory.clear();
     historyLoading = true; updateHistorySelection();
+    if (!matchesFilters()) readStatus('正在搜索…');
     historySearchTimer = setTimeout(applyHistoryFilters, 300);
   });
-  $('history-refresh').addEventListener('click', () => refreshRuns().catch(error => historyMessage(error.message, true)));
-  $('history-previous').addEventListener('click', () => refreshRuns(historyPage - 1).catch(error => historyMessage(error.message, true)));
-  $('history-next').addEventListener('click', () => refreshRuns(historyPage + 1).catch(error => historyMessage(error.message, true)));
+  $('history-refresh').addEventListener('click', () => refreshRuns());
+  async function turnPage(step) {
+    const from = historyPage;
+    await refreshRuns(from + step);
+    if (historyPage !== from && matchesFilters()) PelicanUI.focusPage($('records-content'), '[data-history-detail]');
+  }
+  $('history-previous').onclick = () => turnPage(-1);
+  $('history-next').onclick = () => turnPage(1);
   $('history-select-page').addEventListener('change', event => {
     runHistory.filter(run => !run.favorite && !['running','queued'].includes(run.status)).forEach(run => event.target.checked ? selectedHistory.add(run.id) : selectedHistory.delete(run.id));
     historyMessage('');
@@ -176,7 +232,7 @@ window.PelicanRecords = (() => {
   });
   $('admin-run-history').addEventListener('change', event => {
     const input = event.target.closest('[data-select-history]');
-    if (!input || busy || historyLoading || historySelecting) return;
+    if (!input || busy || !matchesFilters() || historySelecting) return;
     input.checked ? selectedHistory.add(Number(input.dataset.selectHistory)) : selectedHistory.delete(Number(input.dataset.selectHistory));
     historyMessage('');
     updateHistorySelection();
@@ -205,6 +261,11 @@ window.PelicanRecords = (() => {
     if (busy || testingState?.running || testingState?.preparing || testingState?.stopping) return;
     busy = true;
     historySequence++;
+    historyController?.abort();
+    clearTimeout(historySearchTimer);
+    clearTimeout(historyRetryTimer);
+    historyRetryTimer = null;
+    historyLoading = false;
     updateDatabaseState(); updateHistorySelection();
     $('database-message').textContent = '正在初始化生成数据…';
     $('database-message').classList.remove('error');
@@ -228,10 +289,10 @@ window.PelicanRecords = (() => {
   });
   $('admin-run-history').addEventListener('click', async event => {
     const detail = event.target.closest('[data-history-detail]');
-    if (detail) return showDetail(Number(detail.dataset.historyDetail));
+    if (detail) return PelicanDetails.show(Number(detail.dataset.historyDetail), runHistory);
     const favoriteButton = event.target.closest('[data-favorite-run]');
     if (favoriteButton) {
-      if (busy || historyLoading || historySelecting) return;
+      if (busy || !matchesFilters() || historySelecting) return;
       const id = Number(favoriteButton.dataset.favoriteRun);
       const favorite = favoriteButton.getAttribute('aria-pressed') !== 'true';
       return action(async () => {
@@ -257,7 +318,7 @@ window.PelicanRecords = (() => {
 
   function open() {
     if (!adminAuthenticated || $('records-content').hidden || historyLoading || historySelecting || busy) return;
-    refreshRuns().catch(error => historyMessage(error.message, true));
+    void refreshRuns();
   }
   function changed(removedIds = []) {
     for (const id of removedIds) selectedHistory.delete(id);
@@ -269,8 +330,9 @@ window.PelicanRecords = (() => {
     if (!adminAuthenticated) return;
     updateDatabaseState();
     if ($('records-content').hidden) return;
-    if (PelicanLive.timelineKey(value) !== liveSignature) open();
-    else if (!historyLoading) renderRows();
+    if (PelicanLive.timelineKey(value) !== liveSignature && !historyRetryTimer) open();
+    else if (renderedAccount !== codexFingerprint && matchesFilters()) renderRows();
+    else updateHistorySelection();
     for (const element of $('records-content').querySelectorAll('[data-history-duration]')) {
       const id = Number(element.dataset.historyDuration);
       const run = value.timeline.find(r => r.id === id);
@@ -286,6 +348,10 @@ window.PelicanRecords = (() => {
   function clear() {
     historySequence++;
     clearTimeout(historySearchTimer);
+    clearTimeout(historyRetryTimer);
+    historyRetryTimer = shownFilters = renderedAccount = null;
+    historyController?.abort();
+    readStatus();
     selectedHistory.clear();
     historyPage = historyPages = 1;
     historyTotal = 0;
@@ -294,8 +360,9 @@ window.PelicanRecords = (() => {
     liveSignature = '';
     const view = $('records-content');
     PelicanUI.setBatch(view, false);
-    $('admin-run-history').replaceChildren();
-    delete $('admin-run-history').dataset.signature;
+    $('history-rows').replaceChildren();
+    $('history-rows').closest('table').hidden = true;
+    $('history-empty').hidden = true;
     $('history-total').textContent = '';
     $('history-search').value = '';
     for (const el of view.querySelectorAll('select')) {

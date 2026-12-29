@@ -1,11 +1,20 @@
+let records = [], galleryPage = 1, galleryPages = 1, galleryTotal = 0, polling = false;
+let liveRecordSignature = '', displayedRecordSignature = null, galleryRefreshPromise, queuedGalleryPage = null, galleryRetryTimer = null;
 let timelineSignature;
+const narrowPicker = matchMedia('(max-width:379px)');
+narrowPicker.addEventListener('change', () => { if (state) renderTimeline(); });
 function selectSlot(index, focus = false) {
   const buttons = $('timeline').children;
   if (!buttons.length) return;
   const selected = Math.max(0, Math.min(index, buttons.length - 1));
-  Array.from(buttons).forEach((button, i) => button.tabIndex = i === selected ? 0 : -1);
+  Array.from(buttons).forEach((button, i) => {
+    button.tabIndex = i === selected ? 0 : -1;
+    button.setAttribute('aria-current', String(i === selected));
+  });
   $('slot-picker').value = String(selected);
   $('slot-picker').title = buttons[selected].title;
+  $('slot-open').setAttribute('aria-description', buttons[selected].title);
+  $('slot-open').dataset.count = buttons[selected].dataset.count;
   $('slot-prev').disabled = selected === 0;
   $('slot-next').disabled = $('slot-latest').disabled = selected === buttons.length - 1;
   if (focus) buttons[selected].focus();
@@ -25,7 +34,7 @@ function renderTimeline() {
   const minutes = 30;
   const interval = minutes * 60;
   const end = (Math.floor(state.server_time / interval) + 1) * interval;
-  const signature = end + ':' + PelicanLive.timelineKey(state);
+  const signature = [end, narrowPicker.matches, PelicanLive.timelineKey(state)].join(':');
   if (signature === timelineSignature) return;
   const count = 86400 / interval + Number(state.timeline.some(r => r.started < end - 86400));
   const first = end - count * interval, buckets = Array.from({length:count}, () => []);
@@ -47,26 +56,18 @@ function renderTimeline() {
     button.setAttribute('aria-label', button.title + '，查看详情');
     button.dataset.slot = i;
     button.dataset.start = start;
-    const clock = date(start).split(' ').pop();
-    const option = new Option(clock + ' · ' + button.title.split(' ')[0] + ' · ' + group.length + ' 次', i);
+    button.dataset.count = group.length + ' 次';
+    const label = date(start);
+    const option = new Option(narrowPicker.matches ? label : label + ' · ' + button.dataset.count, i);
     option.title = button.title;
     options.unshift(option);
-    button.addEventListener('click', () => { selectSlot(i); showSlot(start, group); });
+    button.addEventListener('click', () => { selectSlot(i); PelicanDetails.slot(start, group); });
     fragments.append(button);
   }
   $('timeline').replaceChildren(fragments);
   $('slot-picker').replaceChildren(...options);
   selectSlot(follow ? count-1 : (Number(prev.dataset.start)-first)/interval, hadFocus);
   timelineSignature = signature;
-}
-
-function showSlot(start, group) {
-  if (group.length === 1) { showDetail(group[0].id); return; }
-  detailSequence++;
-  $('detail-title').textContent = `${date(start)} · ${group.length} 次生成`;
-  $('detail-body').innerHTML = group.length ? group.map(r => `<button class="history-row" data-run="${r.id}"><span>${date(r.started)} · ${r.source === 'manual' ? '手动' : r.source === 'retry' ? '重试' : '定时'} · ${escapeHTML(r.model)} · ${formatDuration(r)}</span>${badge(r.status)}</button>`).join('') : '<p class="empty-slot">这个时段没有生成记录。</p>';
-  $('detail-body').querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => showDetail(Number(button.dataset.run))));
-  if (!$('detail-dialog').open) $('detail-dialog').showModal();
 }
 
 const probeLabels = {ok:'正常', degraded:'疑似降智', error:'检测异常', pending:'检测中'};
@@ -132,14 +133,7 @@ async function cleanupRuns(button) {
     button.textContent = '正在清理…';
     const result = await api(endpoint, {expected:count, snapshot});
     if (version !== sessionVersion) return;
-    PelicanRecords.changed(result.ids);
-    const removed = new Set(result.ids);
-    result.ids.forEach(id => selectedRuns.delete(id));
-    pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
-    if (removed.has(Number($('detail-body').dataset.runId))) {
-      detailSequence++;
-      if ($('detail-dialog').open) $('detail-dialog').close();
-    }
+    discardRuns(result.ids);
     await refresh(galleryPage);
     notify(result.deleted ? `已清理 ${result.deleted} 条${label}，请求统计保持不变。` : `没有可清理的${label}。`);
   } catch (error) {
@@ -152,87 +146,243 @@ async function cleanupRuns(button) {
   }
 }
 
+function discardRuns(ids) {
+  const removed = new Set(ids);
+  for (const id of ids) selectedRuns.delete(id);
+  pendingDeleteIds = pendingDeleteIds.filter(id => !removed.has(id));
+  PelicanRecords.changed(ids);
+  if (removed.has(Number($('detail-body').dataset.runId))) PelicanDetails.close();
+  const url = new URL(location.href);
+  if (removed.has(Number(url.searchParams.get('run')))) {
+    url.searchParams.delete('run');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+  updateSelectionControls();
+}
+
+let gallerySignature, shownGalleryFilters;
+function galleryMatches() {
+  return shownGalleryFilters === galleryQuery(1).toString();
+}
+
 function renderGallery() {
   const visible = records;
   records.filter(run => !selectableRun(run)).forEach(run => selectedRuns.delete(run.id));
   updateSelectionControls();
   const filtered = ['filter', 'protocol-filter', 'source-filter', 'effort-filter', 'svg-filter', 'account-filter', 'favorite-filter']
     .some(id => $(id).value !== 'all');
-  $('gallery-count').textContent = galleryTotal;
-  $('gallery-content').querySelector('.gallery-pagination').hidden = galleryPages <= 1;
-  $('empty-state').hidden = galleryTotal > 0 || filtered || !$('gallery-refresh-status').hidden;
-  $('filter-empty').hidden = galleryTotal > 0 || !filtered;
+  const matching = galleryMatches();
+  $('gallery').hidden = !matching;
+  $('gallery-count').textContent = matching ? galleryTotal : '—';
+  $('gallery-content').querySelector('.gallery-pagination').hidden = !matching || galleryPages <= 1;
+  const showEmpty = matching && !galleryTotal && $('gallery-refresh-status').hidden;
+  $('empty-state').hidden = !showEmpty || filtered;
+  $('filter-empty').hidden = !showEmpty || !filtered;
   $('gallery-page').textContent = `第 ${galleryPage} / ${galleryPages} 页 · 共 ${galleryTotal} 条`;
   $('previous-page').disabled = polling || galleryPage <= 1;
   $('next-page').disabled = polling || galleryPage >= galleryPages;
-  const signature = JSON.stringify([adminAuthenticated, $('group-filter').value, visible]);
-  if ($('gallery').dataset.signature === signature) return;
+  if (!matching && adminAuthenticated) return;
+  const groupBy = $('group-filter').value;
+  const signature = JSON.stringify([adminAuthenticated, groupBy, visible]);
+  if (gallerySignature === signature) return;
   let lastGroup = null;
-  // Templates are inert. Only previews in newly inserted cards start loading.
-  const template = document.createElement('template');
-  template.innerHTML = visible.map(r => {
-    const heading = $('group-filter').value !== 'none' && r.group_key !== lastGroup
-      ? `<h3 class="gallery-group-title">${escapeHTML(r.group_key)}<span>${visible.filter(item => item.group_key === r.group_key).length} 条</span></h3>` : '';
-    lastGroup = r.group_key;
-    const preview = r.has_html
-      ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
-      : r.has_svg
-      ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的 SVG" loading="lazy">`
-      : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '生成中' : r.status === 'queued' ? '等待生成' : r.status === 'error' ? '生成失败' : '暂无画面'}</span>`;
-    const downloads = svgDownload(r);
-    const more = adminAuthenticated ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 更多操作">•••</summary>
-      <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏' : '删除作品'}</button></div></details>` : '';
-    return heading + `<article class="run-card" data-started="${Number(r.started)}">
-      <label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> #${r.id}</label>
-      <button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看作品</span></button>
-      <div class="card-body">
-        <div class="card-top"><span>#${r.id}</span><time>${date(r.started)}</time>${badge(r.status)}</div>
-        <h3 title="${escapeHTML(r.model)}">${escapeHTML(r.model)}</h3>
-        <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
-        ${r.status === 'error' && r.error ? `<p class="card-error" title="${escapeHTML(r.error)}">${escapeHTML(r.error)}</p>` : ''}
-        ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}${r.prompt_name ? ' · ' + escapeHTML(r.prompt_name) : ''}</p>` : ''}
-        ${probeLine(r.probe)}
-        <div class="card-actions">${favoriteButton(r)}
-          ${downloads ? `<details class="dropdown"><summary class="button">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
-          ${more}
-        </div>
-      </div></article>`;
-  }).join('');
-  reconcileCards(template.content);
+  function heading(run) {
+    if (groupBy === 'none' || run.group_key === lastGroup) return;
+    lastGroup = run.group_key;
+    const title = document.createElement('h3');
+    title.className = 'gallery-group-title';
+    title.textContent = lastGroup;
+    const count = document.createElement('span');
+    count.textContent = visible.filter(item => item.group_key === lastGroup).length + ' 条';
+    title.append(count);
+    return title;
+  }
+  PelicanUI.reconcileRows($('gallery'), visible, adminAuthenticated, renderCard, updateCard, heading);
+  gallerySignature = signature;
   updateSelectionControls();
-  $('gallery').dataset.signature = signature;
 }
 
-function reconcileCards(fragment) {
-  const gallery = $('gallery');
-  const previous = new Map([...gallery.querySelectorAll('.run-card')].map(card => [
-    card.querySelector('[data-run]').dataset.run, card
-  ]));
-  const next = [...fragment.children].map(card => {
-    const preview = card.querySelector('[data-run]');
-    if (!preview) return card; // Group heading.
-    const id = preview.dataset.run, old = previous.get(id);
-    if (!old || old.dataset.started !== card.dataset.started) return card;
-    // Preserve the live iframe and playback position on favorite, selection
-    // and authentication changes. A completed job replaces its placeholder.
-    const oldPreview = old.querySelector('[data-run]');
-    if (!oldPreview.querySelector('iframe') || !preview.querySelector('iframe')) return card;
-    old.querySelector('.card-body').replaceWith(card.querySelector('.card-body'));
-    return old;
-  });
-  const keep = new Set(next);
-  for (const node of [...gallery.children]) if (!keep.has(node)) node.remove();
-  let cursor = gallery.firstElementChild;
-  for (const node of next) {
-    if (node === cursor) cursor = cursor.nextElementSibling;
-    else gallery.insertBefore(node, cursor);
+function renderCard(r) {
+  const preview = r.has_html
+    ? `<span class="html-preview"><iframe data-fit-preview src="/api/runs/${r.id}/html?preview=1" sandbox="allow-scripts" loading="lazy" tabindex="-1" title="模型生成的 HTML 动画"></iframe></span>`
+    : r.has_svg
+    ? `<img src="/api/runs/${r.id}/svg" alt="模型生成的 SVG" loading="lazy">`
+    : `<span class="no-preview ${escapeHTML(r.status)}"><b aria-hidden="true">${r.status === 'running' ? '◌' : '↯'}</b>${r.status === 'running' ? '生成中' : r.status === 'queued' ? '等待生成' : r.status === 'error' ? '生成失败' : '暂无画面'}</span>`;
+  const downloads = svgDownload(r);
+  const more = adminAuthenticated ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 更多操作">•••</summary>
+    <div data-menu><button class="button delete-run" data-delete-run="${r.id}" ${!selectableRun(r) ? 'disabled' : ''}>${r.favorite ? '已收藏' : '删除作品'}</button></div></details>` : '';
+  return `<article class="run-card">
+    <label class="run-select"><input type="checkbox" data-select-run="${r.id}" aria-label="选择作品 #${r.id}" ${selectedRuns.has(r.id) ? 'checked' : ''} ${!selectableRun(r) ? 'disabled' : ''}> #${r.id}</label>
+    <button class="preview" data-run="${r.id}" aria-label="${escapeHTML(date(r.started) + '，查看生成结果')}">${preview}<span class="overlay">查看作品</span></button>
+    <div class="card-body">
+      <div class="card-top"><span>#${r.id}</span><time>${date(r.started)}</time>${badge(r.status)}</div>
+      <h3 title="${escapeHTML(r.model)}">${escapeHTML(r.model)}</h3>
+      <p>${escapeHTML(r.effort)} · <span data-live-duration="${r.id}">${formatDuration(r)}</span></p>
+      ${r.status === 'error' && r.error ? `<p class="card-error" title="${escapeHTML(r.error)}">${escapeHTML(r.error)}</p>` : ''}
+      ${r.group_name || r.node_name ? `<p class="card-group">${escapeHTML(r.group_name || r.node_name)}${r.prompt_name ? ' · ' + escapeHTML(r.prompt_name) : ''}</p>` : ''}
+      ${probeLine(r.probe)}
+      <div class="card-actions">${favoriteButton(r)}
+        ${downloads ? `<details class="dropdown"><summary class="button" aria-label="作品 #${r.id} 下载">下载⌄</summary><div data-menu>${downloads}</div></details>` : ''}
+        ${more}
+      </div>
+    </div></article>`;
+}
+
+function updateCard(old, fresh, before, row) {
+  const oldPreview = old.querySelector('.preview');
+  const preview = fresh.querySelector('.preview');
+  const changed = (...fields) => fields.some(key => before.row[key] !== row[key]);
+  if (changed('has_html', 'has_svg', 'status')) {
+    oldPreview.replaceChildren(...preview.childNodes);
   }
+  oldPreview.setAttribute('aria-label', preview.getAttribute('aria-label'));
+  const currentBody = old.querySelector('.card-body');
+  const body = fresh.querySelector('.card-body');
+  const actions = currentBody.querySelector('.card-actions');
+  if (before.context === adminAuthenticated && !changed('favorite', 'has_svg', 'status', 'filename')) {
+    while (currentBody.firstChild !== actions) currentBody.firstChild.remove();
+    body.querySelector('.card-actions').remove();
+    currentBody.prepend(...body.children);
+  } else {
+    currentBody.replaceWith(body);
+  }
+  return old;
 }
 
 document.getElementById('gallery').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  if (button.dataset.run) showDetail(Number(button.dataset.run));
+  if (button.dataset.run) PelicanDetails.show(Number(button.dataset.run), records);
   if (button.dataset.deleteRun) askDelete(Number(button.dataset.deleteRun));
   if (button.dataset.favoriteRun) toggleFavorite(Number(button.dataset.favoriteRun), button.getAttribute('aria-pressed') !== 'true');
 });
+
+function renderAccountFilter(accounts = []) {
+  if (!adminAuthenticated) return;
+  const select = $('account-filter'), current = select.value, label = select.selectedOptions[0]?.textContent;
+  const options = [new Option('全部账号', 'all'),
+    ...accounts.map(account => new Option(`${account.label}（${account.count} 条）`, account.value)),
+    new Option('账号未记录', 'unknown'), new Option('API 节点', 'api')];
+  if (!options.some(option => option.value === current)) options.push(new Option(label || '该账号暂无作品', current));
+  select.replaceChildren(...options);
+  select.value = current;
+}
+
+function galleryQuery(page = galleryPage) {
+  return new URLSearchParams({page, status:$('filter').value, protocol:$('protocol-filter').value, source:$('source-filter').value, effort:$('effort-filter').value, has_svg:$('svg-filter').value, favorite:$('favorite-filter').value, group_by:$('group-filter').value, account:adminAuthenticated ? $('account-filter').value : 'all'});
+}
+
+
+function refresh(page = galleryPage) {
+  // Coalesce requests, but never drop a manual refresh or page change.
+  queuedGalleryPage = page;
+  if (!galleryMatches()) {
+    const status = $('gallery-refresh-status');
+    status.hidden = false;
+    status.classList.remove('error');
+    status.textContent = '正在读取作品…';
+    renderGallery();
+  }
+  if (polling) return galleryRefreshPromise;
+  clearTimeout(galleryRetryTimer); galleryRetryTimer = null;
+  polling = true;
+  $('refresh').disabled = true; $('previous-page').disabled = true; $('next-page').disabled = true;
+  $('gallery').setAttribute('aria-busy', 'true');
+  galleryRefreshPromise = refreshGalleryQueue().finally(() => {
+    polling = false; $('refresh').disabled = false;
+    $('gallery').setAttribute('aria-busy', 'false');
+    renderGallery();
+  });
+  return galleryRefreshPromise;
+}
+
+async function refreshGalleryQueue() {
+  let retriedPublic = false;
+  while (queuedGalleryPage !== null) {
+    const page = queuedGalleryPage, signature = liveRecordSignature, version = sessionVersion;
+    const filters = galleryQuery(1).toString();
+    queuedGalleryPage = null;
+    try {
+      // Public results can arrive before the first authenticated state snapshot.
+      const fresh = await api(`/api/runs?${galleryQuery(page)}`);
+      if (version !== sessionVersion || filters !== galleryQuery(1).toString()) { queuedGalleryPage ??= 1; continue; }
+      if (!Array.isArray(fresh.items)) throw new Error('画廊数据格式无效');
+      shownGalleryFilters = filters;
+      galleryPage = fresh.page; galleryPages = fresh.pages; galleryTotal = fresh.total;
+      records = fresh.items;
+      if (adminAuthenticated && Array.isArray(fresh.accounts)) renderAccountFilter(fresh.accounts);
+      if (!adminAuthenticated) records.forEach(run => { delete run.account_label; delete run.account_fingerprint; delete run.probe; });
+      renderGallery();
+      PelicanDetails.syncList(records);
+      // Only acknowledge a version after its records have actually rendered.
+      displayedRecordSignature = signature;
+      $('gallery-refresh-status').hidden = true;
+      $('gallery-refresh-status').textContent = '';
+      if (signature !== liveRecordSignature && queuedGalleryPage === null) queuedGalleryPage = galleryPage;
+    } catch (error) {
+      if (version !== sessionVersion || filters !== galleryQuery(1).toString()) { queuedGalleryPage ??= 1; continue; }
+      if (error.status === 401 && !retriedPublic) {
+        adminAuthenticated = false; renderAuthState();
+        retriedPublic = true; queuedGalleryPage = 1;
+        continue;
+      }
+      $('gallery-refresh-status').textContent = `画廊更新失败，${error.message}。正在自动重试。${galleryMatches() && records.length ? '当前显示上次读取的记录。' : ''}`;
+      $('gallery-refresh-status').classList.add('error');
+      $('gallery-refresh-status').hidden = false;
+      renderGallery();
+      const retryPage = queuedGalleryPage ?? page;
+      queuedGalleryPage = null;
+      // Retry even when the next state snapshot has the same record signature.
+      galleryRetryTimer = setTimeout(() => { galleryRetryTimer = null; void refresh(retryPage); }, 2000);
+    }
+  }
+}
+
+
+$('refresh').addEventListener('click', () => refresh());
+['filter','protocol-filter','source-filter','effort-filter','svg-filter','group-filter','account-filter','favorite-filter'].forEach(id => {
+  $(id).addEventListener('change', () => { selectedRuns.clear(); updateSelectionControls(); refresh(1); });
+});
+async function turnGalleryPage(step) {
+  const from = galleryPage;
+  await refresh(from + step);
+  if (galleryPage !== from && galleryMatches()) PelicanUI.focusPage($('gallery-content'), '.preview');
+}
+$('previous-page').onclick = () => turnGalleryPage(-1);
+$('next-page').onclick = () => turnGalleryPage(1);
+
+$('gallery').addEventListener('change', event => {
+  const input = event.target.closest('[data-select-run]');
+  if (!input || deleteBusy || selectionBusy) return;
+  const id = Number(input.dataset.selectRun);
+  input.checked ? selectedRuns.add(id) : selectedRuns.delete(id);
+  updateSelectionControls();
+});
+$('select-page-runs').addEventListener('change', event => {
+  records.filter(selectableRun).forEach(run => { if (!event.target.checked) selectedRuns.delete(run.id); else selectedRuns.add(run.id); });
+  updateSelectionControls();
+});
+$('clear-run-selection').addEventListener('click', () => { selectedRuns.clear(); operationMessage(''); updateSelectionControls(); });
+$('delete-selected-runs').addEventListener('click', () => askDelete([...selectedRuns], $('account-filter').value));
+$('select-all-runs').addEventListener('click', async () => {
+  if (deleteBusy || selectionBusy) return;
+  selectionBusy = true; updateSelectionControls();
+  const query = galleryQuery(1), original = query.toString();
+  query.set('selection', '1');
+  const version = sessionVersion;
+  try {
+    const result = await api(`/api/runs?${query}`);
+    if (version !== sessionVersion || !adminAuthenticated) return;
+    if (galleryQuery(1).toString() !== original) throw new Error('筛选条件已更改，请重新全选');
+    selectedRuns.clear();
+    cleanRunIds(result.ids).forEach(id => selectedRuns.add(id));
+    operationMessage('');
+  } catch (error) { operationMessage(error.message, true); }
+  finally { selectionBusy = false; updateSelectionControls(); }
+});
+
+function refreshVisibleGallery() {
+  if (!document.hidden && !$('gallery-content').hidden) void refresh();
+}
+window.addEventListener('focus', refreshVisibleGallery);
+document.addEventListener('visibilitychange', refreshVisibleGallery);

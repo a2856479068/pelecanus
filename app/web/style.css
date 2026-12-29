@@ -455,10 +455,18 @@ html {scrollbar-gutter:stable}
 }
 @media(max-width:680px) {
   .runbar {grid-template-columns:minmax(0,1fr);gap:6px}
-  .run-actions {display:grid;grid-column:1;grid-row:auto;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .runbar:has(.prompt-switch:not([hidden])):has(.brief) {grid-template-columns:minmax(0,1fr) auto;column-gap:10px}
+  .runbar:has(.prompt-switch:not([hidden])) .run-feedback.brief {grid-area:1/2}
+  .run-actions {display:grid;grid-column:1/-1;grid-row:auto;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
   .run-feedback {order:2}
 }
+@media(min-width:390px) and (max-width:600px) {
+  .monitor-panel:has(#monitor-more[hidden]) .stats article {display:flex;align-items:center;gap:4px;justify-content:space-between}
+}
 @media(max-width:600px) {
+  .monitor-panel .timeline [aria-current=true] {outline:1px solid white;outline-offset:1px}
+  .monitor-panel .timeline :focus-visible {outline:2px solid #ffdfa5;outline-offset:2px}
+  #workspace .history-filters {margin-bottom:10px}
   .run-actions .button,.workspace-head .button:not(.refresh),.workspace-head .gallery-head select {font-size:13px;padding-inline:7px}
   .run-actions .button {padding-inline:2px}
   .workspace-head {gap:8px}
@@ -469,6 +477,11 @@ html {scrollbar-gutter:stable}
   .run-feedback {gap:0 8px}
   .run-feedback {order:2;font-size:12px}
   #gallery-testing-controls {margin-top:10px}
+}
+@media(max-width:379px) {
+  .monitor-panel #time-navigation #slot-picker {font-size:13px;padding-inline:3px}
+  .monitor-panel #time-navigation #slot-open {flex-direction:column;line-height:16px;padding-inline:7px;min-width:44px}
+  #slot-open::after {content:attr(data-count);font-size:12px}
 }
 @media(max-width:400px) {
   .switcher svg {display:none}
