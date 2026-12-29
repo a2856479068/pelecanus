@@ -21,6 +21,7 @@
 | [`app/windows_entrypoint.py`](app/windows_entrypoint.py) / [`app/PelicanWatch.spec`](app/PelicanWatch.spec) | Windows PyInstaller 单文件 EXE 入口、冻结态 `DATA_DIR` 解析与打包配置 |
 | [`app/web/`](app/web/) | 原生前端：画廊（[`index.html`](app/web/index.html)、[`app.js`](app/web/app.js)）、后台（[`admin.html`](app/web/admin.html)、[`admin.js`](app/web/admin.js)）、记录页（[`records.html`](app/web/records.html)、[`records.js`](app/web/records.js)）、实时同步（[`live.js`](app/web/live.js)）、预览（[`previews.js`](app/web/previews.js)） |
 | [`tests/`](tests/) | Python `unittest` 快测（`test_*.py`）、Node 内存单测（[`test_live_sync.cjs`](tests/test_live_sync.cjs)）及浏览器重测（其余 `test_*.cjs`） |
+| [`docs/`](docs/) | 专项架构设计方案（提示词预设管理与本机 Antigravity CLI 接入蓝图） |
 | [`Dockerfile`](Dockerfile) / [`compose.yaml`](compose.yaml) / [`zeabur/template.yaml`](zeabur/template.yaml) | 容器构建（内部 `8765`）、本机 Compose（映射 `127.0.0.1:18766:8765`）与 Zeabur 部署模板 |
 | [`start.bat`](start.bat) / [`start.ps1`](start.ps1) / [`build-exe.ps1`](build-exe.ps1) | Windows 本机启动脚本（默认 `127.0.0.1:18765`）与 EXE 构建脚本 |
 
@@ -37,6 +38,7 @@
 | SVG 下载净化、HTML 预览与微信 GIF 导出 | [`app/gif_export.py`](app/gif_export.py)、[`app/web/previews.js`](app/web/previews.js)、[`app/web/gif-export.js`](app/web/gif-export.js)、[`tests/test_gif_export.py`](tests/test_gif_export.py) |
 | 端口、环境变量、容器部署与 EXE 打包 | [`README.md`](README.md#托管平台一键部署)、[`Dockerfile`](Dockerfile)、[`compose.yaml`](compose.yaml)、[`zeabur/template.yaml`](zeabur/template.yaml)、[`app/PelicanWatch.spec`](app/PelicanWatch.spec) |
 | 新增受跟踪文件、调整白名单或拆分大文件 | [`.gitignore`](.gitignore)、[`Dockerfile`](Dockerfile)、[`app/PelicanWatch.spec`](app/PelicanWatch.spec)、[`tests/test_repo_governance.py`](tests/test_repo_governance.py) |
+| 提示词预设切换或本机 Antigravity CLI 接入 | [`docs/prompts-and-agy-architecture.md`](docs/prompts-and-agy-architecture.md)、[`app/server.py`](app/server.py)、[`app/codex_runner.py`](app/codex_runner.py) |
 
 ---
 
