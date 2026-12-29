@@ -30,7 +30,7 @@ import group_schedule
 import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from codex_sync import AccountSync
-from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request
+from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request, discard_post_body
 from run_queries import (LIST_SELECT, account_filter, cleanup_candidates, gallery_filters, history_filters,
                          install_outcome_triggers, install_preview_index, install_run_indexes,
                          insert_run, live_timeline, read_page, request_stats, request_status, store_result)
@@ -2295,14 +2295,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(data, types[name.split(".")[-1]] + "; charset=utf-8")
         self.send({"error": "页面不存在"}, status=404)
 
+    def reject_post(self, status, message):
+        self.close_connection = True
+        self.send({"error": message}, status=status)
+        discard_post_body(self.connection, self.rfile, self.headers.get("Content-Length"))
+
     def do_POST(self):
         if self.path not in ("/api/guest/run", "/api/auth/login", "/api/auth/setup", "/api/auth/logout") and not self.authorized():
-            return self.send({"error": "请输入管理口令"}, status=401)
+            return self.reject_post(401, "请输入管理口令")
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-            return self.send({"error": "仅接受 JSON 请求"}, status=415)
+            return self.reject_post(415, "仅接受 JSON 请求")
         origin = self.headers.get("Origin")
         if origin and parse.urlsplit(origin).netloc != self.headers.get("Host"):
-            return self.send({"error": "不接受跨站请求"}, status=403)
+            return self.reject_post(403, "不接受跨站请求")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             # A JSON surrogate pair may take 12 bytes per Unicode character.

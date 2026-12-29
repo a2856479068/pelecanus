@@ -1,5 +1,6 @@
 """Load the actual workspace and guest assets from a temporary local server."""
 from html.parser import HTMLParser
+import io
 import json
 from pathlib import Path
 import sys
@@ -7,12 +8,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 from urllib import request
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 from server import Handler, Monitor, ThreadingHTTPServer
+from local_runtime import discard_post_body
 
 
 class WorkspaceAssets(HTMLParser):
@@ -26,6 +29,37 @@ class WorkspaceAssets(HTMLParser):
             location = attributes.get("src") or attributes.get("href")
             if location:
                 self.paths.add(location)
+
+
+class EarlyResponseTests(unittest.TestCase):
+    def test_rejections_reply_before_discarding_a_small_unparsed_body(self):
+        for authenticated, content_type, origin, expected in (
+                (False, "application/json", None, 401),
+                (True, "text/plain", None, 415),
+                (True, "application/json", "http://example.invalid", 403)):
+            with self.subTest(status=expected):
+                handler = object.__new__(Handler)
+                handler.path = "/api/admin/prompts/1/select"
+                handler.authorized = lambda: authenticated
+                handler.headers = {"Content-Length":"2", "Content-Type":content_type, "Origin":origin}
+                handler.rfile = io.BytesIO(b"{}")
+                handler.connection = Mock()
+                handler.send = Mock(side_effect=lambda *a, **kw: self.assertEqual(handler.rfile.tell(), 0))
+                handler.do_POST()
+                self.assertEqual(handler.send.call_args.kwargs["status"], expected)
+                self.assertEqual(handler.rfile.tell(), 2)
+                self.assertTrue(handler.close_connection)
+
+    def test_discard_is_bounded_by_both_time_and_declared_length(self):
+        connection, stream = Mock(), Mock()
+        for length in (None, "bad", "-1", "50000"):
+            discard_post_body(connection, stream, length)
+        stream.read1.assert_not_called()
+        stream.read1.return_value = b"{"
+        with patch("local_runtime.time.monotonic", side_effect=[1, 1.25, 1.51]):
+            discard_post_body(connection, stream, "2")
+        stream.read1.assert_called_once_with(2)
+        connection.settimeout.assert_called_once_with(.25)
 
 
 class WorkspaceHTTPTests(unittest.TestCase):

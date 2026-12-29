@@ -31,6 +31,27 @@ class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
             super().server_bind()
 
 
+def discard_post_body(connection, stream, content_length):
+    """Avoid a TCP reset from closing with unread data after an early response."""
+    try:
+        remaining = int(content_length or 0)
+        if not 0 < remaining <= 49152:
+            return
+        deadline = time.monotonic() + .5
+        while remaining:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                return
+            connection.settimeout(timeout)
+            chunk = stream.read1(remaining)
+            if not chunk:
+                return
+            remaining -= len(chunk)
+    except (OSError, ValueError):
+        # The response is already on the wire and this connection is closing.
+        return
+
+
 def announce_server(host, preferred_port, port):
     if preferred_port and port != preferred_port:
         print(f"本机端口 {preferred_port} 已被占用或禁止绑定，已自动切换到 {port}。")
