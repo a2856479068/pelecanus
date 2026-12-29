@@ -23,6 +23,7 @@ const makeRun = id => ({
   const errors = [], posts = [], guestReads = [], pending = [];
   let rows = [makeRun(5),makeRun(4),makeRun(3)], version = 1, historyFailures = 0;
   let holdDetail = false, holdSearch = false;
+  let offset = 0, enabled = false, offline = false;
   const slow = () => new Promise(resolve => pending.push(resolve));
   const notify = () => page.evaluate(() => PelicanLive.invalidate(false));
   page.on('pageerror', error => errors.push(error.message));
@@ -37,9 +38,14 @@ const makeRun = id => ({
       return route.fulfill({contentType:mime[path.extname(file)],body:fs.readFileSync(path.join(root,file))});
     }
     if (req.method() === 'POST') posts.push(key);
+    if (key === '/api/state' && offline) return send({error:'状态暂不可用'},503);
+    if (key === '/api/admin/testing/stop') {
+      enabled = false;
+      return send({enabled});
+    }
     if (key === '/api/state') return send({
-      server_time:1800000100+version, timeline_tag:'v'+version, timeline:rows,
-      authenticated:true, personal_mode:true, settings:{guest_enabled:true, interval_seconds:30},
+      server_time:1800000100+version+offset, timeline_tag:'v'+version, timeline:rows,
+      authenticated:true, personal_mode:true, settings:{guest_enabled:true, interval_seconds:30,enabled},
       stats:{total:3,success:2,errors:1,completed:3,rate:66.7}, groups:[], queued_nodes:[]
     });
     if (key === '/api/admin/codex/account') return send({logged_in:false,error_code:'not_synced'});
@@ -174,6 +180,24 @@ const makeRun = id => ({
     assert.deepEqual(posts,['/api/admin/runs/5/favorite']);
     assert.deepEqual(errors, []);
     console.log('PASS guest results read only on demand, detail loaded once and iframe released on close');
+
+    enabled = true;
+    offset = -1800;
+    await notify();
+    await q('#gallery-stop').waitFor();
+    offline = true;
+    await notify();
+    await q('#connection.offline').waitFor();
+    assert.ok(await q('#gallery-once').isDisabled());
+    assert.ok(await q('#gallery-stop').isEnabled());
+    await q('#gallery-stop').click();
+    await q('#operation-message').filter({hasText:'已收到暂停请求'}).waitFor();
+    offline = false;
+    await notify();
+    await q('#gallery-stop').waitFor({state:'hidden'});
+    assert.deepEqual(posts,['/api/admin/runs/5/favorite','/api/admin/testing/stop']);
+    assert.deepEqual(errors, []);
+    console.log('PASS a clock correction cannot freeze the previous state and a failed poll does not disable pause');
   } finally {
     pending.forEach(resolve => resolve());
     await browser.close();

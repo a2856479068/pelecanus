@@ -168,6 +168,28 @@ test('hung requests time out without overlapping; focus invalidation is not a di
   assert.equal(h.errors.length,count);assert.equal(h.live.fresh(),true);
 });
 
+test('invalidations share the next poll, even if the server clock moves back',async()=>{
+  const h=harness();h.start();
+  h.requests[0].resolve({server_time:100});await h.flush();
+  await h.advance(1000);
+  const a=h.live.invalidate(false), b=h.live.invalidate(false);
+  await h.flush();
+  assert.equal(h.requests[1].signal.aborted,true);
+  assert.equal(h.requests.length,3);
+  h.requests[2].resolve({server_time:90});
+  await Promise.all([a,b]);
+  assert.equal(h.live.now(),90);
+  assert.equal(h.states.length,2);
+  assert.deepEqual(h.errors,[]);
+  await h.advance(1000);
+  assert.equal(h.requests.length,4);
+  h.handlers.pagehide();await h.flush();
+  assert.equal(h.requests[3].signal.aborted,true);
+  await h.advance(20000);
+  assert.equal(h.requests.length,4);
+  assert.deepEqual(h.errors,[]);
+});
+
 test('polls reuse only the timeline confirmed by the server and still apply live progress',async()=>{
   const h=harness(); h.start();
   h.handlers.pageshow();

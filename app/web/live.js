@@ -58,6 +58,9 @@ window.PelicanLive = (() => {
   }
   function leavePage() {
     pageLeaving=true;
+    revision++;
+    clearTimeout(timer);
+    controller?.abort();
     pageStream?.close(); pageStream=null;
     if (!snapshot?.authenticated || !snapshot?.page_presence_required) return;
     const body=JSON.stringify({page_id:pageId,sequence:++presenceSequence});
@@ -139,16 +142,19 @@ window.PelicanLive = (() => {
         clearTimeout(abort);
         clearTimeout(stale);
         pending = null;
-        timer = setTimeout(refresh, version === revision ? 1000 : 0);
+        if (!pageLeaving && version === revision) timer = setTimeout(refresh, 1000);
       }
     })();
     return pending;
   }
-  function invalidate(broadcast = true) {
+  async function invalidate(broadcast = true) {
     revision++;
     controller?.abort();
     if (broadcast) channel?.postMessage('refresh');
-    void refresh();
+    // Wait for the superseded request's cleanup before taking the shared
+    // polling slot. Concurrent invalidations can await the same new snapshot.
+    if (pending) await pending;
+    return refresh();
   }
   function accountChanged(broadcast = true) {
     if (broadcast) channel?.postMessage('account-changed');
@@ -167,7 +173,6 @@ window.PelicanLive = (() => {
     date,
     rememberTimes,
     timelineKey,
-    readState,
     start(state, error) { listeners.push({state, error}); void refresh(); },
     invalidate,
     accountChanged,

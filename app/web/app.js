@@ -75,8 +75,7 @@ async function toggleFavorite(id, favorite) {
 }
 
 async function api(path, body, options = {}) {
-  // Bound reads through response-body parsing as well as connection setup.
-  // Mutations keep their existing lifetime and are never automatically retried.
+  // An interrupted mutation can already have taken effect. Only retry reads.
   const controller = body === undefined || options.signal || options.timeoutMs ? new AbortController() : null;
   const abort = () => controller?.abort();
   options.signal?.addEventListener('abort', abort, {once:true});
@@ -96,10 +95,17 @@ async function api(path, body, options = {}) {
       }
       throw error;
     }
-    if (body !== undefined) PelicanLive.invalidate();
+    if (body !== undefined) {
+      const update = PelicanLive.invalidate();
+      if (options.awaitState) await update;
+    }
     return path.endsWith('/svg') ? await response.blob() : PelicanLive.rememberTimes(await response.json());
   } catch (error) {
-    if (controller?.signal.aborted && !options.signal?.aborted) throw new Error('读取超时，请手动重试');
+    if (controller?.signal.aborted && !options.signal?.aborted) {
+      if (body === undefined) throw new Error('读取超时，请手动重试');
+      void PelicanLive.invalidate();
+      throw new Error('操作超时，结果尚未确认。请核对最新状态，避免重复提交。');
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -273,7 +279,7 @@ function renderTestingControls() {
   const needsAccount = (automatic || state?.account_sync_required) && state?.settings.group_requires_codex;
   const needsGroup = !state?.settings.group_schedule_version || !state?.settings.group_ready;
   $('gallery-start').disabled = offline || PelicanPrompts.busy || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
-  $('gallery-stop').disabled = offline || testingStopping || !state || (!active && !state.stopping);
+  $('gallery-stop').disabled = !adminAuthenticated || testingStopping || !state || !showStop;
   $('gallery-once').disabled = offline || PelicanPrompts.busy || accountSyncing || needsAccount || needsGroup || groupSelecting || testingBusy || !state || Boolean(active) || state.stopping;
   $('gallery-start').title = $('gallery-once').title = automatic && needsAccount
     ? '正在同步账号与模型' : needsAccount ? '请先手动同步账号与模型' : '';
@@ -294,7 +300,8 @@ function renderTestingControls() {
   if ($('account-brief').textContent !== brief) $('account-brief').textContent = brief;
   $('account-details').classList.toggle('error', accountError);
   if (!adminAuthenticated) $('account-details').open = false;
-  const statusText = !state ? '' : offline ? '连接中断' : state.stopping ? '正在暂停…'
+  const statusText = !state ? '' : testingStopping ? '正在暂停…'
+    : offline ? (active ? '状态待确认，可尝试暂停' : '连接中断') : state.stopping ? '正在暂停…'
     : state.preparing ? '正在准备生成…' : running ? `正在生成 #${running.id} · ${formatDuration(running)}`
     : state.settings.enabled ? '等待下一轮' : reason;
   feedback.textContent = statusText;
@@ -328,8 +335,7 @@ $('gallery-current-group').addEventListener('change', async () => {
   if (!id || groupSelecting) { renderTestingControls(); return; }
   groupSelecting = true; renderTestingControls();
   try {
-    const selected = await api(`/api/admin/groups/${id}/select`, {});
-    acceptServerState(await PelicanLive.readState(AbortSignal.timeout(10000)));
+    const selected = await api(`/api/admin/groups/${id}/select`, {}, {awaitState:true});
     operationMessage(`已切换到「${selected.active_group_name}」`);
   } catch (error) { operationMessage(error.message, true); }
   finally { groupSelecting = false; renderTestingControls(); }
@@ -342,10 +348,11 @@ async function controlTesting(operation) {
   testingStopping = operation === 'stop';
   testingBusy = true; renderTestingControls();
   try {
-    const result = await api(operation === 'once' ? '/api/admin/run' : `/api/admin/testing/${operation}`, {});
+    const path = operation === 'once' ? '/api/admin/run' : `/api/admin/testing/${operation}`;
+    const result = await api(path, {}, {timeoutMs:30000, awaitState:operation !== 'stop'});
     if (sequence !== testingSequence) return;
-    await refresh();
-    operationMessage(operation === 'once' ? `已提交 #${result.id}` : '');
+    if (!$('gallery-content').hidden) void refresh();
+    operationMessage(operation === 'once' ? `已提交 #${result.id}` : operation === 'stop' ? '服务已收到暂停请求' : '');
   } catch (error) {
     if (sequence !== testingSequence) return;
     if (settingsPanel.open) $('drawer-error').textContent = error.message;
@@ -439,7 +446,6 @@ $('gallery-logout').addEventListener('click', async () => {
   } catch (error) { operationMessage(error.message, true); }
 });
 function acceptServerState(value) {
-  if (state && value.server_time < state.server_time) return;
   const firstSnapshot = !state;
   state = value;
   if (firstSnapshot || personalMode !== Boolean(value.personal_mode) || adminAuthenticated !== Boolean(value.authenticated)) {
