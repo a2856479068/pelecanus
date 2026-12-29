@@ -9,10 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 DEFAULT_MAX_CODE_LINES = 500
 LEGACY_LINE_RATCHET = {
-    "app/server.py": 2566,
-    "app/web/app.js": 753,
+    "app/server.py": 2527,
     "tests/test_workflow.py": 720,
-    "app/web/admin.js": 661,
 }
 
 NON_CODE_EXTS = {

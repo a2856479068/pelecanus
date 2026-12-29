@@ -97,6 +97,9 @@ def render_gif(document, target):
             context.on('page', lambda popup: popup.close() if popup != page else None)
             page.set_default_timeout(10000)
             page.on('dialog', lambda dialog: dialog.dismiss())
+            # Some full Chromium builds crash when the initial empty page
+            # creates a sandboxed srcdoc before its first committed navigation.
+            page.goto('data:text/html,<!doctype html>')
             # The model's HTML runs in an opaque iframe with no network access,
             # cookies, local profile, parent access, or navigation permission.
             page.set_content('<!doctype html><meta charset="utf-8">'

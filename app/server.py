@@ -19,18 +19,24 @@ import ssl
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from http.cookies import CookieError, SimpleCookie
 from html.parser import HTMLParser
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
+import codex_probe
+import group_schedule
+import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
-from local_runtime import lock_file
+from codex_sync import AccountSync
+from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request, discard_post_body
+from run_queries import (LIST_SELECT, account_filter, cleanup_candidates, gallery_filters, history_filters,
+                         install_outcome_triggers, install_preview_index, install_run_indexes,
+                         insert_run, live_timeline, read_page, request_stats, request_status, store_result)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
-LOCK_WAIT = 45
 MAX_RESPONSE = 2 * 1024 * 1024
 SESSION_TTL = 30 * 24 * 60 * 60
 SESSION_COOKIE = "pelican_session"
@@ -38,8 +44,9 @@ SESSION_COOKIE = "pelican_session"
 MAX_STREAM_RESPONSE = 16 * 1024 * 1024
 PROMPT = "创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，不能调用skills，不能网络检索，不能调用子智能体，直接生成"
 DEFAULTS = dict(base_url="codex://local", model="gpt-6-luna",
+                probe_enabled=True,
                 effort="low", protocol="codex", api_key="", enabled=False, next_run=None,
-                interval_seconds=1800, task_prompt=PROMPT, timeout_seconds=600, max_output_tokens=16000, guest_enabled=False, retry_count=0, schedule_mode="groups", active_group_id=None, pause_reason="", consecutive_failures=0)
+                interval_seconds=1800, task_prompt=PROMPT, active_prompt_id=None, timeout_seconds=600, max_output_tokens=16000, guest_enabled=False, retry_count=0, schedule_mode="groups", active_group_id=None, pause_reason="", consecutive_failures=0)
 CONSECUTIVE_FAILURE_LIMIT = 2
 NODE_FIELDS = ("base_url", "api_key", "model", "effort", "protocol")
 MODEL_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -68,15 +75,6 @@ def model_combinations(models):
                 seen.add(key)
                 combinations.append({"model": model_id, "effort": effort})
     return combinations
-
-
-def request_status(status):
-    """Expose only request outcomes while normalizing records from older runs."""
-    if status in ("passed", "invalid", "success"):
-        return "success"
-    if status in ("running", "queued", "error", "cancelled"):
-        return status
-    return "error"
 
 
 def mask(value):
@@ -124,9 +122,9 @@ def with_local_times(value):
     stamps = [value.get(key) for key in ('started', 'finished', 'submitted', 'created', 'checked_at', 'next_run', 'server_time')]
     now = value.get('server_time')
     if isinstance(now, (int, float)) and math.isfinite(now) and now > 0:
-        # The public timeline uses 48 half-hour buckets, including empty ones.
+        # Also label the partial first half hour at the rolling 24-hour boundary.
         end = (int(now // 1800) + 1) * 1800
-        stamps.extend(range(end - 86400, end, 1800))
+        stamps.extend(range(end - 86400 - 1800, end, 1800))
     labels = {}
     for stamp in stamps:
         if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or stamp <= 0:
@@ -168,10 +166,7 @@ def validate_settings(values, old):
     new = dict(old, **normalized_settings(old))
     new.pop("measure_usd", None)  # Retired setting from older installations.
     if "task_prompt" in values:
-        prompt = values["task_prompt"]
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000 or "\x00" in prompt:
-            raise ValueError("提示词必须为 1–4000 个字符，且不能全为空白")
-        new["task_prompt"] = prompt
+        new["task_prompt"] = prompt_store.validate_content(values["task_prompt"])
     for key in ("base_url", "model", "effort", "protocol", "api_key"):
         if key in values:
             if not isinstance(values[key], str) or len(values[key]) > 4096:
@@ -207,7 +202,7 @@ def validate_settings(values, old):
         raise ValueError("思考强度或接口协议不正确")
     if any(ord(c) < 32 or ord(c) > 126 for c in new["api_key"]):
         raise ValueError("API Key 格式不正确")
-    for key in ("enabled", "guest_enabled"):
+    for key in ("enabled", "guest_enabled", "probe_enabled"):
         if key in values:
             if not isinstance(values[key], bool):
                 raise ValueError("配置值必须为布尔值")
@@ -225,24 +220,6 @@ def validate_settings(values, old):
     new["schedule_mode"] = "groups"
     new["next_run"] = old.get("next_run") if new["enabled"] else None
     return new
-
-
-def account_filter(account):
-    if account == "all":
-        return "", []
-    if account == "unknown":
-        return "r.protocol='codex' AND r.account_fingerprint=''", []
-    if account == "api":
-        return "r.protocol!='codex'", []
-    if isinstance(account, str) and re.fullmatch(r"acct-[0-9a-f]{12}", account):
-        return "r.protocol='codex' AND r.account_fingerprint=?", [account]
-    raise ValueError("账号筛选参数无效")
-
-
-def account_options(db):
-    return [dict(value=row[0], label=row[1] or f"账号 {row[0][5:]}", count=row[2]) for row in db.execute(
-        "SELECT account_fingerprint,MAX(account_label),count(*) FROM runs "
-        "WHERE protocol='codex' AND account_fingerprint!='' GROUP BY account_fingerprint ORDER BY MAX(id) DESC")]
 
 
 def node_ready(config):
@@ -458,10 +435,27 @@ def inspect_svg(output):
     return svg, checks, ""
 
 
+HTML_START = re.compile(r"(?:<!doctype\s+html\s*>\s*)?<html\b", re.I)
+HTML_END = re.compile(r"</html\s*>", re.I)
+
+
 def extract_html(output):
     """Keep the generated document intact; the preview response isolates it."""
-    match = re.search(r"(?:<!doctype\s+html\s*>\s*)?<html\b[\s\S]*?</html\s*>", output or "", re.I)
-    return match.group() if match else ""
+    start = HTML_START.search(output or "")
+    end = start and HTML_END.search(output, start.end())
+    return output[start.start():end.end()] if end else ""
+
+
+def run_output(row):
+    output = row["output"]
+    if not output and row["tests"]:
+        tests = json.loads(row["tests"])
+        if isinstance(tests, dict):
+            output = next((case["output"] for case in tests.values()
+                           if isinstance(case, dict) and case.get("output")), "")
+    if output and not isinstance(output, str):
+        raise ValueError("历史作品格式无效")
+    return redact(output or "", {"base_url": row["base_url"]})
 
 
 class SVGDocumentAssets(HTMLParser):
@@ -692,12 +686,16 @@ def guest_error(message):
     return "API 连接或生成失败，请检查接口服务、网络和协议"
 
 
+class RunUnavailable(ValueError):
+    pass
+
+
 class Monitor:
     PAGE_TIMEOUT = 180
     PAGE_CLOSE_GRACE = 8
     PAGE_STREAM_INTERVAL = 10
 
-    def __init__(self, directory, model_call=call_model):
+    def __init__(self, directory, model_call=call_model, *, probe_call=None):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = directory / "monitor.sqlite3"
@@ -705,18 +703,25 @@ class Monitor:
         self.lock = threading.RLock()
         self.account_sync_lock = threading.Lock()
         self.stopped = threading.Event()
+        self.probes = codex_probe.ArtworkProbes(self, probe_call)
         self.guest_queue = queue.Queue(maxsize=20)
         # 定时检测队列：每个周期收集一次已启用节点，严格串行执行，避免同时消耗多个上游额度。
-        self.scheduled_queue = []
+        self.schedule_round = group_schedule.Round()
+        self.preparing_node_id = None
         self.guest_workers = []
         self.login_failures = []
         self.run_cancellations = {}
         self.preparing = None
         self.account_revision = 0
+        self.account_sync = AccountSync(self)
+        self.timeline_epoch = secrets.token_hex(8)
         self.page_clients = {}
         self.page_watch_deadline = None
         with self.db() as db:
+            # One transaction for schema, migrations and indexes. A second
+            # executescript would commit pending changes before the upgrade ends.
             db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS codex_sync (
                     id INTEGER PRIMARY KEY CHECK(id=1), account TEXT NOT NULL, models TEXT NOT NULL);
@@ -762,6 +767,14 @@ class Monitor:
                     created REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS image_library_created ON image_library(created);
+                -- Outcomes survive deletion of the artwork and retain exact timestamps.
+                CREATE TABLE IF NOT EXISTS run_outcomes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id INTEGER NOT NULL, started REAL NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('running','queued','success','error','cancelled'))
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS run_outcomes_request ON run_outcomes(run_id,started);
+                CREATE INDEX IF NOT EXISTS run_outcomes_started ON run_outcomes(started);
             """)
             # Credentials are deliberately memory-only; restart never silently retries a billed request.
             for row in db.execute("SELECT id,result FROM guest_results WHERE json_extract(result,'$.status') IN ('queued','running')").fetchall():
@@ -769,6 +782,7 @@ class Monitor:
                 self.fail_guest(result, "服务重启，访客任务已中断，请重新提交")
                 db.execute("UPDATE guest_results SET created=?,result=? WHERE id=?", (time.time(), json.dumps(result), row["id"]))
             columns = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+            self.probes.install(db, columns)
             if "favorite" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1))")
             if "test_version" not in columns:
@@ -793,17 +807,6 @@ class Monitor:
             # Relabel the ambiguity without guessing ownership or changing IDs.
             db.execute("UPDATE runs SET account_label='旧工作区 ' || substr(account_fingerprint,6) || '（未区分个人账号）' "
                        "WHERE protocol='codex' AND account_fingerprint!='' AND account_label='账号 ' || substr(account_fingerprint,6)")
-            # An outcome is tiny and survives deletion of the artwork and run.
-            # Exact timestamps keep the rolling 24-hour denominator accurate.
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS run_outcomes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    run_id INTEGER NOT NULL, started REAL NOT NULL,
-                    status TEXT NOT NULL CHECK(status IN ('running','queued','success','error','cancelled'))
-                );
-                CREATE UNIQUE INDEX IF NOT EXISTS run_outcomes_request ON run_outcomes(run_id,started);
-                CREATE INDEX IF NOT EXISTS run_outcomes_started ON run_outcomes(started);
-            """)
             db.execute("UPDATE runs SET status='cancelled' WHERE status='error' AND error='已手动停止生成'")
             node_columns = {r[1] for r in db.execute("PRAGMA table_info(nodes)")}
             if "enabled" not in node_columns:
@@ -818,10 +821,12 @@ class Monitor:
             db.execute("CREATE INDEX IF NOT EXISTS runs_node ON runs(node_id,id)")
             db.execute("""INSERT OR IGNORE INTO image_library (run_id, content_type, svg, created)
                          SELECT id, 'image/svg+xml', svg, COALESCE(finished, started)
-                         FROM runs WHERE length(COALESCE(svg, '')) > 0""")
+                         FROM runs r WHERE NOT EXISTS (SELECT 1 FROM image_library WHERE run_id=r.id)
+                         AND COALESCE(svg, '')!=''""")
             db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (json.dumps(DEFAULTS),))
             saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
             config = normalized_settings(saved_config)
+            prompt_store.migrate(db, config, PROMPT)
             if not db.execute("SELECT 1 FROM nodes").fetchone():
                 db.execute("INSERT INTO nodes(name,base_url,api_key,model,effort,protocol,active,enabled) VALUES (?,?,?,?,?,?,1,1)",
                            ("默认节点", *(config[key] for key in NODE_FIELDS)))
@@ -855,9 +860,9 @@ class Monitor:
                 config['active_group_id'] = (first_group[0] if first_group else legacy_group) if saved_config.get('schedule_mode') == 'groups' else legacy_group
             config['schedule_mode'] = 'groups'
             config.update(enabled=False, next_run=None, consecutive_failures=0,
-                          pause_reason='程序已启动并暂停，请在后台手动同步账号后开始')
+                          pause_reason='已暂停，请先手动同步账号')
             self.store_settings(db, config)
-            self._invalidate_account(db, '尚未同步本次启动的账号，请在后台点击“同步账号与模型”')
+            self._invalidate_account(db, '尚未同步账号，请点击“同步账号”')
             for row in db.execute("SELECT id,tests FROM runs WHERE status='running'").fetchall():
                 tests = json.loads(row["tests"])
                 for test in tests.values():
@@ -874,18 +879,9 @@ class Monitor:
                 WHERE EXISTS (SELECT 1 FROM runs r WHERE r.id=run_outcomes.run_id AND r.started=run_outcomes.started AND
                     run_outcomes.status != CASE WHEN r.status IN ('passed','invalid','success') THEN 'success'
                     WHEN r.status IN ('running','queued','cancelled') THEN r.status ELSE 'error' END)""")
-            db.executescript("""
-                CREATE TRIGGER IF NOT EXISTS runs_outcome_insert AFTER INSERT ON runs BEGIN
-                    INSERT OR IGNORE INTO run_outcomes(run_id,started,status) VALUES
-                    (NEW.id,NEW.started,CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
-                        WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END);
-                END;
-                CREATE TRIGGER IF NOT EXISTS runs_outcome_status AFTER UPDATE OF status ON runs BEGIN
-                    UPDATE run_outcomes SET status=CASE WHEN NEW.status IN ('passed','invalid','success') THEN 'success'
-                        WHEN NEW.status IN ('running','queued','cancelled') THEN NEW.status ELSE 'error' END
-                    WHERE run_id=NEW.id AND started=NEW.started;
-                END;
-            """)
+            install_outcome_triggers(db)
+            install_preview_index(db, lambda row: bool(extract_html(run_output(row))))
+            install_run_indexes(db)
         os.chmod(self.path, 0o600)
 
     def password_configured(self):
@@ -942,6 +938,7 @@ class Monitor:
 
     def _invalidate_account(self, db, message):
         self.account_revision += 1
+        self.account_sync.cancel.set()
         status = dict(logged_in=False, installed=None, account_fingerprint='', checked_at=None,
                       message=message, error_code='not_synced')
         db.execute("INSERT OR REPLACE INTO codex_sync VALUES (1,?,'[]')", (json.dumps(status),))
@@ -950,12 +947,17 @@ class Monitor:
         with self.lock:
             self.stop_testing(reason)
             with self.db() as db:
-                self._invalidate_account(db, reason + '；请手动同步账号后再开始')
+                hint = '重新打开后会自动同步' if self.account_sync.readers else '请手动同步账号后再开始'
+                self._invalidate_account(db, reason + '，' + hint)
+                self.probes.cancel(db)
             self.page_watch_deadline = None
 
     def shutdown(self):
         self.stopped.set()
         self.pause_for_exit('程序已退出，生成已暂停')
+        worker = self.account_sync.worker
+        if worker and worker.is_alive():
+            worker.join(timeout=2)
 
     def page_presence(self, page_id, sequence, leaving=False):
         if not isinstance(page_id,str) or not re.fullmatch(r'[a-zA-Z0-9-]{16,80}',page_id):
@@ -975,6 +977,8 @@ class Monitor:
                 leaving=leaving,expires=now+(self.PAGE_CLOSE_GRACE if leaving else self.PAGE_TIMEOUT),
                 stream=None if leaving else old.get('stream') if old else None)
             self.page_watch_deadline = max(client['expires'] for client in self.page_clients.values())
+            if not leaving:
+                self.account_sync.on_open()
         return dict(ok=True)
 
     def open_page_stream(self, page_id, sequence):
@@ -1011,9 +1015,15 @@ class Monitor:
         with self.lock:
             if self.page_watch_deadline is not None and time.monotonic() >= self.page_watch_deadline:
                 latest = max(self.page_clients.values(), key=lambda value:value['expires'], default={})
-                reason = ('最后一个已登录的鹈鹕页面已关闭，生成已暂停' if latest.get('leaving') else
-                          '鹈鹕页面连接已中断超过 3 分钟，生成已暂停；请重新连接并手动同步账号')
+                reason = ('最后一个操作页面已关闭，生成已暂停' if latest.get('leaving') else
+                          '鹈鹕页面连接已中断超过 3 分钟，生成已暂停')
                 self.pause_for_exit(reason)
+
+    def _page_allows_schedule(self):
+        # Legacy callers without page tracking still use the watchdog deadline.
+        now = time.monotonic()
+        return not self.page_clients or any(not page["leaving"] and page["expires"] > now
+                                            for page in self.page_clients.values())
 
     def _require_schedule_account(self, config):
         if self.stopped.is_set(): raise ValueError('程序正在退出')
@@ -1041,20 +1051,25 @@ class Monitor:
 
     def settings(self, public=False):
         with self.db() as db:
-            saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
-            config = normalized_settings(saved_config)
-            group = db.execute('SELECT * FROM node_groups WHERE id=?', (config['active_group_id'],)).fetchone()
-            members = self._selected_nodes(db, config)
-            node = members[0] if members else db.execute("SELECT * FROM nodes WHERE active=1").fetchone()
-            config.update({key: node[key] for key in NODE_FIELDS})
-            group_name = db.execute("SELECT name FROM node_groups WHERE id=?", (node["group_id"],)).fetchone()[0] if node["group_id"] else ""
-            config.update(active_node_id=node["id"], node_name=redact(node["name"], config), group_id=node["group_id"], group_name=group_name)
-            config.update(schedule_mode='groups', active_group_name=group['name'] if group else '',
-                          group_ready=bool(members), group_requires_codex=any(n['protocol']=='codex' for n in members),
-                          group_schedule_version=2)
-            if group:
-                config['interval_seconds'] = group['interval_seconds']
+            db.execute("BEGIN")
+            return self._settings(db, public)
+
+    def _settings(self, db, public=False):
+        saved_config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
+        config = normalized_settings(saved_config)
+        group = db.execute('SELECT * FROM node_groups WHERE id=?', (config['active_group_id'],)).fetchone()
+        members = self._selected_nodes(db, config)
+        node = members[0] if members else db.execute("SELECT * FROM nodes WHERE active=1").fetchone()
+        config.update({key: node[key] for key in NODE_FIELDS})
+        group_name = db.execute("SELECT name FROM node_groups WHERE id=?", (node["group_id"],)).fetchone()[0] if node["group_id"] else ""
+        config.update(active_node_id=node["id"], node_name=redact(node["name"], config), group_id=node["group_id"], group_name=group_name)
+        config.update(schedule_mode='groups', active_group_name=group['name'] if group else '',
+                      group_ready=bool(members), group_requires_codex=any(n['protocol']=='codex' for n in members),
+                      group_schedule_version=2)
+        if group:
+            config['interval_seconds'] = group['interval_seconds']
         if public:
+            config["probe_available"] = self.probes.call is not None
             key = config.pop("api_key")
             config["has_key"] = config["protocol"] == "codex" or bool(key)
             config["api_key_masked"] = "使用本机登录" if config["protocol"] == "codex" else mask(key) if key else "尚未配置"
@@ -1062,56 +1077,22 @@ class Monitor:
         return config
 
     def codex_snapshot(self):
-        """Only manually synchronized, masked metadata; never reads the CLI."""
+        """Return the sanitized snapshot without reading the CLI."""
         with self.db() as db:
             row = db.execute('SELECT account,models FROM codex_sync WHERE id=1').fetchone()
         status = json.loads(row['account']) if row else dict(
             logged_in=False, installed=None, account_fingerprint='', checked_at=None,
-            message='尚未同步账号，请点击“同步账号与模型”', error_code='not_synced')
+            message='尚未同步账号，请点击“同步账号”', error_code='not_synced')
         models = json.loads(row['models']) if row else []
-        return dict(status, identity_source='manual_sync', models=models, combinations=model_combinations(models))
+        status.setdefault('identity_source', 'manual_sync')
+        return dict(status, models=models, combinations=model_combinations(models))
 
     def sync_codex_account(self):
-        if not self.account_sync_lock.acquire(blocking=False):
-            raise ValueError('账号或模型正在同步，请稍后再试')
-        try:
-            # Invalidate the old identity before I/O, without holding the state
-            # lock. Existing workers retain their own immutable snapshot.
-            pending = dict(logged_in=False, account_fingerprint='', checked_at=None,
-                           message='账号正在手动同步，请稍后生成', error_code='sync_pending')
-            with self.lock, self.db() as db:
-                if self.stopped.is_set(): raise ValueError('程序正在退出')
-                revision = self.account_revision
-                self._arm_page_watch()
-                db.execute("INSERT OR REPLACE INTO codex_sync VALUES (1,?,'[]')", (json.dumps(pending),))
-            status = login_status()
-            # Persist no credentials or unmasked identity, even if the CLI later
-            # adds fields to its response.
-            keys = ('installed', 'logged_in', 'mode', 'checked_at', 'account_fingerprint',
-                    'account_label', 'account_email_masked', 'identity_version', 'plan_type',
-                    'message', 'error_code', 'read_attempts')
-            status = {key: status[key] for key in keys if key in status}
-            status.setdefault('checked_at', time.time())
-            with self.lock, self.db() as db:
-                if self.stopped.is_set() or revision != self.account_revision:
-                    raise ValueError('同步期间页面已退出，请重新打开后手动同步账号')
-                db.execute("UPDATE codex_sync SET account=?,models='[]' WHERE id=1", (json.dumps(status),))
-                if (status.get('logged_in') and status.get('identity_version') == 2
-                        and status.get('account_fingerprint') and status.get('account_label')):
-                    # Refresh display text only for this verified personal identity.
-                    db.execute("UPDATE runs SET account_label=? WHERE protocol='codex' AND account_fingerprint=?",
-                               (status['account_label'], status['account_fingerprint']))
-                config = self.settings()
-                if status.get('logged_in') and not config['enabled']:
-                    config['pause_reason'] = '账号已同步，生成仍暂停；请手动开始'
-                    self.store_settings(db,config)
-            return self.codex_snapshot()
-        finally:
-            self.account_sync_lock.release()
+        return self.account_sync.manual(login_status)
 
     def codex_models(self, fingerprint, sync=False):
         if not isinstance(fingerprint, str) or not re.fullmatch(r'acct-[0-9a-f]{12}', fingerprint):
-            raise ValueError('请先手动同步账号再同步模型')
+            raise ValueError('请先同步账号再同步模型')
         if not sync:
             snapshot = self.codex_snapshot()
             if not snapshot.get('logged_in') or fingerprint != snapshot.get('account_fingerprint'):
@@ -1139,23 +1120,20 @@ class Monitor:
                 db.execute('UPDATE codex_sync SET models=? WHERE id=1', (json.dumps(models),))
             return self.codex_models(fingerprint)
         finally:
-            self.account_sync_lock.release()
+            self.account_sync.release()
 
     @staticmethod
     def store_settings(db, config):
         global_config = {k:v for k,v in config.items() if k in DEFAULTS and k not in NODE_FIELDS}
         db.execute("UPDATE settings SET value=? WHERE id=1", (json.dumps(global_config),))
 
+    @property
+    def scheduled_queue(self):
+        return self.schedule_round.pending
+
     def groups(self):
-        with self.db() as db:
-            groups = db.execute("SELECT id,name,enabled,created,interval_seconds FROM node_groups ORDER BY id").fetchall()
-            members = db.execute("SELECT id,group_id,name,model,effort,protocol,enabled,repeat_count FROM nodes WHERE group_id IS NOT NULL AND enabled=1 ORDER BY group_id,group_position,id").fetchall()
-        grouped = {row["id"]: [] for row in groups}
-        for row in members:
-            grouped[row["group_id"]].append(dict(id=row["id"], name=row["name"], model=row["model"],
-                                                  effort=row["effort"], protocol=row["protocol"], enabled=bool(row["enabled"]), repeat_count=row['repeat_count']))
-        return [dict(id=row["id"], name=row["name"], enabled=bool(row["enabled"]), created=row["created"],
-                     interval_seconds=row['interval_seconds'], members=grouped[row["id"]]) for row in groups]
+        with self.lock, self.db() as db:
+            return list(group_schedule.read_groups(db).values())
 
     @staticmethod
     def _selected_nodes(db, config):
@@ -1180,7 +1158,7 @@ class Monitor:
             config.update(active_group_id=group_id, interval_seconds=group['interval_seconds'], next_run=None, consecutive_failures=0,
                           pause_reason='循环组已切换，生成仍暂停；请手动开始')
             self.store_settings(db, config)
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
         return self.settings(public=True)
 
     @staticmethod
@@ -1209,62 +1187,11 @@ class Monitor:
         return result
 
     def save_group(self, values, group_id=None):
-        if not isinstance(values, dict) or set(values) - {"name", "enabled", "pairs", "interval_seconds"}:
-            raise ValueError("循环组字段不正确")
-        name = values.get("name", "")
-        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or any(ord(c) < 32 for c in name):
-            raise ValueError("请输入 1–60 字符的循环组名称")
-        pairs = self._group_pairs(values)
-        enabled = values.get("enabled", True)
-        if not isinstance(enabled, bool):
-            raise ValueError("循环组启用状态必须为布尔值")
-        name = name.strip()
-        with self.lock, self.db() as db:
-            old = db.execute("SELECT * FROM node_groups WHERE id=?", (group_id,)).fetchone() if group_id is not None else None
-            if group_id is not None and not old:
-                raise ValueError("循环组不存在")
-            config = self.settings()
-            if old and config['active_group_id'] == group_id:
-                self._require_paused(db)
-            interval = values.get('interval_seconds', old['interval_seconds'] if old else 1800)
-            if type(interval) is not int or not 1 <= interval <= 86400:
-                raise ValueError('组间隔必须为 1–86400 的整数秒')
-            try:
-                if old:
-                    db.execute("UPDATE node_groups SET name=?,enabled=?,interval_seconds=? WHERE id=?", (name, int(enabled), interval, group_id))
-                else:
-                    group_id = db.execute("INSERT INTO node_groups(name,enabled,created,interval_seconds) VALUES (?,?,?,?)", (name, int(enabled), time.time(), interval)).lastrowid
-            except sqlite3.IntegrityError:
-                raise ValueError("循环组名称已存在，请使用其他名称") from None
-            existing = {tuple((row["model"], row["effort"])): row for row in db.execute(
-                "SELECT * FROM nodes WHERE group_id=?", (group_id,)).fetchall()}
-            keep = {(model, effort) for model, effort, _ in pairs}
-            for position, (model, effort, repeat_count) in enumerate(pairs):
-                # Older open pages omit this field; do not erase a saved count.
-                if repeat_count is None:
-                    repeat_count = existing[(model, effort)]['repeat_count'] if (model, effort) in existing else 1
-                if (model, effort) in existing:
-                    db.execute("UPDATE nodes SET enabled=1,group_position=?,repeat_count=? WHERE id=?", (position, repeat_count, existing[(model, effort)]["id"]))
-                    continue
-                base = f"{name} · {model} · {effort}"
-                candidate, suffix = base[:60], 2
-                while db.execute("SELECT 1 FROM nodes WHERE name=?", (candidate,)).fetchone():
-                    tail = f" {suffix}"
-                    candidate, suffix = f"{base[:60-len(tail)]}{tail}", suffix + 1
-                db.execute("INSERT INTO nodes(name,base_url,api_key,model,effort,protocol,active,enabled,group_id,group_position,repeat_count) VALUES (?,?,?,?,?,?,0,1,?,?,?)",
-                           (candidate, "codex://local", "", model, effort, "codex", group_id, position, repeat_count))
-            for key, row in existing.items():
-                if key not in keep:
-                    db.execute("UPDATE nodes SET enabled=0 WHERE id=?", (row["id"],))
-            self._remove_group_from_queue(db, group_id)
-            if config['active_group_id'] is None and enabled:
-                config.update(active_group_id=group_id, interval_seconds=interval)
-                self.store_settings(db, config)
-        return next(group for group in self.groups() if group["id"] == group_id)
+        return group_schedule.save_group(self, values, group_id)
 
     def _remove_group_from_queue(self, db, group_id):
         ids = {row[0] for row in db.execute("SELECT id FROM nodes WHERE group_id=?", (group_id,))}
-        self.scheduled_queue = [node_id for node_id in self.scheduled_queue if node_id not in ids]
+        self.schedule_round.pending = [node_id for node_id in self.scheduled_queue if node_id not in ids]
 
     def set_group_enabled(self, group_id, enabled):
         if not isinstance(enabled, bool):
@@ -1324,6 +1251,9 @@ class Monitor:
             group_id = values.get("group_id", old["group_id"] if old else None)
             if group_id is not None and (type(group_id) is not int or not db.execute("SELECT 1 FROM node_groups WHERE id=?", (group_id,)).fetchone()):
                 raise ValueError("循环组不存在")
+            active_group = self.settings()["active_group_id"]
+            if active_group is not None and (group_id == active_group or old and old["group_id"] == active_group):
+                self._require_paused(db)
             if old and old["active"] and group_id is not None:
                 raise ValueError("当前单个节点不能加入循环组，请先切换其他单个节点")
             if old is None and values.get("protocol", "codex") != "codex" and any(not isinstance(values.get(k), str) or not values[k].strip() for k in ("base_url", "api_key")):
@@ -1344,6 +1274,8 @@ class Monitor:
             node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
             if not node:
                 raise ValueError("节点不存在")
+            if node["group_id"] is not None and node["group_id"] == self.settings()["active_group_id"]:
+                self._require_paused(db)
             base = f"{node['name']}（副本）"
             name, suffix = base, 2
             while db.execute("SELECT 1 FROM nodes WHERE name=?", (name,)).fetchone():
@@ -1381,10 +1313,12 @@ class Monitor:
             db.execute("UPDATE nodes SET active=1 WHERE id=?", (node_id,))
         return self.settings(public=True)
 
-    def save(self, values):
+    def save(self, values, *, http=False):
         with self.lock:
             previous = self.settings()
             config = validate_settings(values, previous)
+            if 'active_prompt_id' in values:
+                raise ValueError('请通过提示词预设切换操作选择提示词')
             if 'active_group_id' in values:
                 raise ValueError('请通过循环组切换操作选择当前组')
             if config['enabled']:
@@ -1392,6 +1326,10 @@ class Monitor:
                 self._require_schedule_account(config)
                 self._arm_page_watch()
             with self.db() as db:
+                if "task_prompt" in values:
+                    prompt_store.save_legacy(db, config, http=http)
+                if not config["probe_enabled"]:
+                    self.probes.cancel(db)
                 if config['enabled'] and not previous['enabled']:
                     config.update(consecutive_failures=0, pause_reason='')
                 if config["enabled"]:
@@ -1407,14 +1345,16 @@ class Monitor:
                 if 'interval_seconds' in values or 'interval_minutes' in values:
                     db.execute('UPDATE node_groups SET interval_seconds=? WHERE id=?', (config['interval_seconds'], config['active_group_id']))
                 if any(key in values for key in NODE_FIELDS):
+                    if previous["active_group_id"] is not None and any(config[k] != previous[k] for k in NODE_FIELDS):
+                        self._require_paused(db)
                     db.execute("UPDATE nodes SET base_url=?,api_key=?,model=?,effort=?,protocol=? WHERE id=?", (*tuple(config[k] for k in NODE_FIELDS), previous['active_node_id']))
                 self.store_settings(db, config)
             if config["schedule_mode"] != previous["schedule_mode"] or not config["enabled"]:
-                self.scheduled_queue.clear()
+                self.schedule_round.clear()
         return self.settings(public=True)
 
     def _run_config(self, db, node_id):
-        config = self.settings()
+        config = self._settings(db)
         if node_id is None:
             members = self._selected_nodes(db, config)
             if not members:
@@ -1435,16 +1375,35 @@ class Monitor:
             raise ValueError("请先在检测设置中填写 API Key")
         return config
 
+    @contextlib.contextmanager
+    def _submission(self):
+        try:
+            with self.db() as db:
+                yield db
+        except (RuntimeError, OSError, sqlite3.Error) as exc:
+            reason = "生成任务启动失败，未发送模型请求。请检查本机资源和数据目录后重试。"
+            print(f"Run submission failed: {type(exc).__name__}", flush=True)
+            try:
+                self.stop_testing(reason)
+            except sqlite3.Error as failure:
+                print(f"Could not pause schedule: {type(failure).__name__}", flush=True)
+            raise RunUnavailable(reason) from None
+
     def start_run(self, source="manual", now=None, node_id=None, require_paused=False):
         now = time.time() if now is None else now
+        def at_head():
+            return node_id is None or (bool(self.scheduled_queue) and self.scheduled_queue[0] == node_id)
+
         def eligible(config):
             if self.stopped.is_set(): raise ValueError('程序正在退出')
             if require_paused and config['enabled']:
                 raise ValueError('请先暂停循环生成，再手动生成一次')
             return source != 'scheduled' or (config['enabled'] and config['next_run'] is not None
-                and config['next_run'] <= now and (node_id is None or node_id in self.scheduled_queue))
+                and config['next_run'] <= now and at_head() and self._page_allows_schedule())
         with self.lock, self.db() as db:
             self.check_page_presence()
+            if source == 'scheduled' and not at_head():
+                return None
             config = self._run_config(db, node_id)
             if not eligible(config):
                 return None
@@ -1454,6 +1413,7 @@ class Monitor:
                 raise ValueError('已有生成任务正在准备或运行，请等待完成')
             preparing = threading.Event()
             self.preparing = preparing
+            self.preparing_node_id = config["active_node_id"]
             revision = self.account_revision
             self._arm_page_watch()
         try:
@@ -1464,48 +1424,46 @@ class Monitor:
                     raise CodexAccountError(status['message'], status.get('error_code', 'not_logged_in'))
                 candidate = status.get('account_fingerprint', '')
                 if not re.fullmatch(r'acct-[0-9a-f]{12}', candidate):
-                    raise CodexAccountError('尚无可用的账号标记，请在后台手动同步账号后重试')
+                    raise CodexAccountError('尚无可用的账号标记，请手动同步账号后重试')
                 account_fingerprint = candidate
                 account_label = status.get('account_label') or f'个人账号 {candidate[5:]}'
-            with self.lock, self.db() as db:
-                if preparing.is_set() or revision != self.account_revision:
-                    raise ValueError('已手动停止生成')
-                current = self._run_config(db, node_id)
-                # A concurrent settings edit must not submit the old selection.
-                keys = (*NODE_FIELDS, 'active_node_id', 'task_prompt', 'active_group_id')
-                if any(config.get(key) != current.get(key) for key in keys):
-                    raise ValueError('准备期间生成配置已更改，请重新生成')
-                config = current
-                if not eligible(config):
-                    return None
-                if account_fingerprint:
-                    config['_codex_account_fingerprint'] = account_fingerprint
-                    config['_codex_account'] = {key: value for key, value in status.items()
-                                                if key not in ('models', 'combinations')}
-                prompt = config["task_prompt"]
-                row = db.execute("""INSERT INTO runs (started,status,source,model,base_url,effort,protocol,scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,account_fingerprint,account_label)
-                    VALUES (?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?)""",
-                    (now, source, config["model"], config["base_url"], config["effort"], config["protocol"],
-                     "", "", prompt, config["active_node_id"], config["node_name"], config.get("group_id"), config.get("group_name", ""),
-                     account_fingerprint, account_label))
-                run_id = row.lastrowid
-                config['_usage_run_started'] = now
+            with self.lock:
+                self.check_page_presence()
+                with self._submission() as db:
+                    if preparing.is_set() or revision != self.account_revision:
+                        raise ValueError('已手动停止生成')
+                    current = self._run_config(db, node_id)
+                    # Bind the latest prompt at insertion without dropping a scheduled repeat.
+                    keys = (*NODE_FIELDS, 'active_node_id', 'active_group_id')
+                    if any(config.get(key) != current.get(key) for key in keys):
+                        raise ValueError('准备期间生成配置已更改，请重新生成')
+                    config = current
+                    if not eligible(config):
+                        return None
+                    if account_fingerprint:
+                        config['_codex_account_fingerprint'] = account_fingerprint
+                        config['_codex_account'] = {key: value for key, value in status.items()
+                                                    if key not in ('models', 'combinations')}
+                    prompt = config["task_prompt"]
+                    run_id = insert_run(db, config, source, now, account_fingerprint, account_label)
+                    config['_usage_run_started'] = now
+                    config.update(next_run=None, pause_reason="")
+                    self.store_settings(db, config)
+                    # The worker waits on this lock. If starting it fails,
+                    # roll back the row, counters and schedule together.
+                    threading.Thread(target=self.execute, args=(run_id, config, prompt, preparing),
+                                     name=f"pelican-run-{run_id}", daemon=True).start()
                 if source == "manual":
-                    self.scheduled_queue.clear()
+                    self.schedule_round.clear()
                 elif source == "scheduled" and node_id is not None:
-                    # Remove before starting the worker: a fast completion must not
-                    # race with a scheduler that still sees this node as pending.
-                    self.scheduled_queue.remove(node_id)
-                config.update(next_run=None, pause_reason="")
-                self.store_settings(db, config)
-                cancel_event = preparing
-                self.run_cancellations[run_id] = cancel_event
+                    self.schedule_round.advance(node_id)
+                self.run_cancellations[run_id] = preparing
+                return run_id
         finally:
             with self.lock:
                 if self.preparing is preparing:
                     self.preparing = None
-        threading.Thread(target=self.execute, args=(run_id, config, prompt, cancel_event), daemon=True).start()
-        return run_id
+                    self.preparing_node_id = None
 
     def run_once(self):
         """Submit the selected group's first member without enabling its loop."""
@@ -1515,7 +1473,7 @@ class Monitor:
         """Start the selected group's schedule immediately."""
         with self.lock, self.db() as db:
             self.check_page_presence()
-            config = self.settings()
+            config = self._settings(db)
             self._require_schedule_account(config)
             self._arm_page_watch()
             if self.preparing or any(event.is_set() for event in self.run_cancellations.values()):
@@ -1524,7 +1482,7 @@ class Monitor:
             if not ready:
                 raise ValueError("请先选择一个已启用且有可用模型的循环组")
             if not config["enabled"]:
-                self.scheduled_queue.clear()
+                self.schedule_round.clear()
                 running = self.run_cancellations or db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone()
                 config.update(enabled=True, next_run=None if running else time.time(), pause_reason="", consecutive_failures=0)
                 self.store_settings(db, config)
@@ -1533,12 +1491,12 @@ class Monitor:
     def stop_testing(self, reason=''):
         """Pause future tests, drop queued work, and cancel the active request."""
         with self.lock, self.db() as db:
-            config = self.settings()
+            config = self._settings(db)
             config.update(enabled=False, next_run=None, pause_reason=reason)
             if self.preparing:
                 self.preparing.set()
             self.store_settings(db, config)
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
             for event in self.run_cancellations.values():
                 event.set()
             db.execute("UPDATE runs SET status='cancelled',finished=?,error=? WHERE status='running'",
@@ -1572,12 +1530,13 @@ class Monitor:
             config['interval_seconds'] = group['interval_seconds']
         config["next_run"] = finished + config["interval_seconds"] if config["enabled"] else None
         self.store_settings(db, config)
+        return config
 
     def _pause_for_account(self, db, message):
         config = normalized_settings(json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0]))
         config.update(enabled=False, next_run=None, pause_reason=message + '；循环已暂停，同步账号后可手动开始')
         self.store_settings(db, config)
-        self.scheduled_queue.clear()
+        self.schedule_round.clear()
 
     def _record_schedule_outcome(self, db, run, status):
         """Count final requests in the current loop, independent of deleted history."""
@@ -1593,47 +1552,75 @@ class Monitor:
         if config['consecutive_failures'] >= CONSECUTIVE_FAILURE_LIMIT:
             config.update(enabled=False, next_run=None,
                           pause_reason='连续请求失败 2 次，循环已自动暂停；检查失败原因后可手动开始')
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
         self.store_settings(db, config)
 
     def execute(self, run_id, config, prompt, cancel_event=None):
+        if cancel_event is not None:
+            with self.lock:
+                # Registration happens only after a successful commit. A
+                # rolled-back number may already belong to another attempt.
+                if self.run_cancellations.get(run_id) is not cancel_event:
+                    return
         config = dict(config, _cancel_event=cancel_event, _usage_run_id=run_id,
                       _usage_ledger_path=str(self.path.parent / 'codex-usage.sqlite3'))
-        result = perform_test(config, prompt, self.model_call)
-        with self.lock, self.db() as db:
-            # A stop request wins any race with a late upstream response. The
-            # worker may still be unwinding, but it cannot resurrect the run.
-            if cancel_event and cancel_event.is_set():
-                self.run_cancellations.pop(run_id, None)
-                self._schedule_after_finish(db, result["finished"])
-                return
-            run = db.execute('SELECT status,source,group_id FROM runs WHERE id=?', (run_id,)).fetchone()
-            if not run or run['status'] != 'running':
-                self.run_cancellations.pop(run_id, None)
-                return
-            # Persist the generated asset and its request atomically. The
-            # legacy runs.svg column remains populated for older databases and
-            # readers; image_library is the relational gallery source.
-            db.execute("DELETE FROM image_library WHERE run_id=?", (run_id,))
-            if result["svg"]:
-                db.execute("""INSERT INTO image_library (run_id, content_type, svg, created)
-                             VALUES (?, 'image/svg+xml', ?, ?)""",
-                           (run_id, result["svg"], result["finished"]))
-            db.execute("UPDATE runs SET status=?,finished=?,output=?,svg=?,checks='{}',error=?,usage=?,returned_model=?,tests='{}' WHERE id=? AND status='running'",
-                       (result["status"], result["finished"], result["output"], result["svg"], result["error"],
-                        json.dumps(result["usage"]), result["returned_model"], run_id))
-            self.run_cancellations.pop(run_id, None)
-            # Persist the outcome and automatic pause in the same transaction,
-            # under the scheduler lock, before another request can be submitted.
-            self._record_schedule_outcome(db, run, result['status'])
-            if result.get('account_failure'):
-                self._pause_for_account(db, result['error'])
+        try:
+            result = perform_test(config, prompt, self.model_call)
+            has_html = result["status"] == "success" and bool(extract_html(result["output"]))
+        except Exception as exc:
+            with self.lock:
+                self._worker_failed(run_id, exc)
+            return
+        with self.lock:
+            try:
+                with self.db() as db:
+                    self._finish_run(db, run_id, result, has_html, cancel_event)
+                    self.run_cancellations.pop(run_id, None)
+            except Exception as exc:
+                self._worker_failed(run_id, exc)
+
+    def _worker_failed(self, run_id, exc):
+        self.run_cancellations.pop(run_id, None)
+        print(f"Run #{run_id} could not finish: {type(exc).__name__}", flush=True)
+        reason = "生成结果处理或保存失败，循环已暂停。上游可能已计费，未自动重试。"
+        try:
+            with self.db() as db:
+                updated = db.execute("UPDATE runs SET status='error',finished=?,error=? WHERE id=? AND status='running'",
+                                     (time.time(), reason, run_id))
+                if updated.rowcount:
+                    self.schedule_round.clear()
+                    config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
+                    config.update(enabled=False, next_run=None, pause_reason=reason)
+                    self.store_settings(db, config)
+        except sqlite3.Error as failure:
+            # The original running row blocks the scheduler until recovery.
+            print(f"Run #{run_id} recovery failed: {type(failure).__name__}", flush=True)
+
+    def _finish_run(self, db, run_id, result, has_html, cancel_event):
+        # A stop request wins any race with a late upstream response. The
+        # worker may still be unwinding, but it cannot resurrect the run.
+        if cancel_event and cancel_event.is_set():
             self._schedule_after_finish(db, result["finished"])
+            return
+        run = db.execute('SELECT status,source,group_id FROM runs WHERE id=?', (run_id,)).fetchone()
+        if not run or run['status'] != 'running':
+            return
+        store_result(db, run_id, result, has_html)
+        # Persist the outcome and automatic pause in the same transaction,
+        # under the scheduler lock, before another request can be submitted.
+        self._record_schedule_outcome(db, run, result['status'])
+        if result.get('account_failure'):
+            self._pause_for_account(db, result['error'])
+        current = self._schedule_after_finish(db, result["finished"])
+        if (self.probes.call is not None and current["probe_enabled"] and result["status"] == "success"
+                and (result["svg"] or has_html)):
+            self.probes.enqueue(db, run_id)
 
     def prepare_guest(self, values):
         if values.get("protocol") not in ("responses", "chat"):
             raise ValueError("访客仅支持 API 调用，不能使用本机 Codex 登录")
-        if not self.settings()["guest_enabled"]:
+        settings = self.settings()
+        if not settings["guest_enabled"]:
             raise ValueError("访客检测暂未开放")
         allowed = {"base_url", "api_key", "model", "effort", "protocol", "retry_count"}
         if set(values) - allowed:
@@ -1644,7 +1631,7 @@ class Monitor:
         if parse.urlsplit(config["base_url"]).scheme != "https":
             raise ValueError("访客检测仅支持公网 HTTPS 地址")
         config["_guest"] = True
-        config["task_prompt"] = self.settings()["task_prompt"]
+        config["task_prompt"] = settings["task_prompt"]
         host = parse.urlsplit(config["base_url"]).hostname or ""
         published = dict(id=secrets.token_hex(12), status="queued", submitted=time.time(), started=None, finished=None,
                          model=redact(config["model"], config), effort=config["effort"], protocol=config["protocol"],
@@ -1714,7 +1701,7 @@ class Monitor:
         return self.execute_guest(config, published)
 
     @staticmethod
-    def guest_view(result):
+    def guest_view(result, *, summary=False):
         public = dict(result)
         tests = public.pop("tests", {})
         if not public.get("output") and isinstance(tests, dict):
@@ -1732,12 +1719,17 @@ class Monitor:
             public["error"] = guest_error(old_error)
         for key in ("scene", "nonce", "test_type", "checks"):
             public.pop(key, None)
+        if summary:
+            public.pop("output", None)
+            public.pop("prompt", None)
         return public
 
-    def guest_results(self):
+    def guest_results(self, *, summary=False):
         with self.db() as db:
-            rows = db.execute("SELECT result FROM guest_results WHERE created>=? OR json_extract(result,'$.status') IN ('queued','running') ORDER BY created DESC",(time.time()-3600,)).fetchall()
-        results = [self.guest_view(json.loads(row[0])) for row in rows]
+            rows = db.execute("""SELECT result FROM guest_results
+                WHERE created>=? OR json_extract(result,'$.status') IN ('queued','running')
+                ORDER BY created DESC""", (time.time()-3600,))
+            results = [self.guest_view(json.loads(row[0]), summary=summary) for row in rows]
         queued = sorted((r for r in results if r['status'] == 'queued'), key=lambda r:(r['submitted'],r['id']))
         for position, result in enumerate(queued, 1):
             result['queue_position'] = position
@@ -1757,13 +1749,12 @@ class Monitor:
         with self.lock:
             # During navigation grace, keep existing work cancelable but do not
             # launch another paid request without a live controlling page.
-            if self.page_clients and not any(not client['leaving'] and client['expires']>time.monotonic()
-                                            for client in self.page_clients.values()):
+            if not self._page_allows_schedule():
                 return None
             with self.db() as db:
-                settings = self.settings()
+                settings = self._settings(db)
                 if not settings["enabled"]:
-                    self.scheduled_queue.clear()
+                    self.schedule_round.clear()
                     return None
                 if self.preparing or self.run_cancellations or db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
                     return None
@@ -1774,8 +1765,8 @@ class Monitor:
                 if settings["next_run"] > now:
                     return None
                 if not self.scheduled_queue:
-                    self.scheduled_queue = [row['id'] for row in self._selected_nodes(db, settings)
-                                            for _ in range(row['repeat_count'])]
+                    self.schedule_round.clear()
+                    self.schedule_round.pending = self.schedule_round.remaining(self._selected_nodes(db, settings))
                 if not self.scheduled_queue:
                     self._schedule_after_finish(db, now)
                     return None
@@ -1785,8 +1776,9 @@ class Monitor:
             return self.start_run("scheduled", now=now, node_id=next_node)
         except ValueError as exc:
             with self.lock, self.db() as db:
-                if next_node in self.scheduled_queue:
-                    self.scheduled_queue.remove(next_node)
+                if not self.scheduled_queue or self.scheduled_queue[0] != next_node:
+                    return None
+                self.schedule_round.advance(next_node)
                 if isinstance(exc, CodexAccountError):
                     self._pause_for_account(db, str(exc))
                 else:
@@ -1808,76 +1800,35 @@ class Monitor:
 
     def runs(self, before=None, include_account=False):
         with self.db() as db:
-            rows = db.execute(RUN_SELECT + " WHERE r.id < ? ORDER BY r.id DESC LIMIT 48", (before or 2**63-1,)).fetchall()
+            rows = db.execute(LIST_SELECT + " WHERE r.id < ? ORDER BY r.id DESC LIMIT 48", (before or 2**63-1,)).fetchall()
         return [self.serialize(row, include_account=include_account) for row in rows]
 
     def history(self, page=1, status="all", account="all", model="all", group="all",
-                search="", period="all", selection_only=False, favorite="all"):
+                search="", period="all", selection_only=False, favorite="all", prompt=""):
         """Admin-only pagination and selection across the entire saved history."""
-        if (type(page) is not int or not 1 <= page <= 1000000
-                or status not in ("all", "success", "error", "running", "cancelled")
-                or period not in ("all", "24h", "7d")
-                or favorite not in ("all", "yes", "no")
-                or any(not isinstance(value, str) or len(value) > 160 for value in (account, model, group, search))):
-            raise ValueError("生成记录筛选参数无效")
-        clauses, args = [], []
-        if favorite != "all":
-            clauses.append("r.favorite=?")
-            args.append(int(favorite == "yes"))
-        if status == "success":
-            clauses.append("r.status IN ('success','passed','invalid')")
-        elif status != "all":
-            clauses.append("r.status=?")
-            args.append(status)
-        account_clause, account_args = account_filter(account)
-        if account_clause:
-            clauses.append(account_clause)
-            args.extend(account_args)
-        if model != "all":
-            clauses.append("r.model=?")
-            args.append(model)
-        if group != "all":
-            clauses.append("r.group_name=?")
-            args.append("" if group == "single" else group)
-        if period != "all":
-            clauses.append("r.started>=?")
-            args.append(time.time() - (86400 if period == "24h" else 7 * 86400))
-        if search.strip():
-            clauses.append("(CAST(r.id AS TEXT)=? OR instr(lower(r.model || ' ' || r.node_name || ' ' || r.group_name || ' ' || r.account_label || ' ' || r.account_fingerprint), lower(?))>0)")
-            args.extend((search.strip().lstrip("#"), search.strip()))
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        with self.db() as db:
-            if selection_only:
-                where += (" AND " if where else " WHERE ") + "r.status NOT IN ('running','queued') AND r.favorite=0"
-                ids = [row[0] for row in db.execute("SELECT r.id FROM runs r" + where + " ORDER BY r.id DESC", args)]
-                return dict(ids=ids, total=len(ids))
-            total = db.execute("SELECT count(*) FROM runs r" + where, args).fetchone()[0]
-            pages = max(1, math.ceil(total / 20))
-            page = min(page, pages)
-            rows = db.execute(RUN_SELECT + where + " ORDER BY r.id DESC LIMIT 20 OFFSET ?", [*args, (page - 1) * 20]).fetchall()
-            accounts = account_options(db)
-            models = [row[0] for row in db.execute("SELECT DISTINCT model FROM runs ORDER BY model")]
-            groups = [row[0] for row in db.execute("SELECT DISTINCT group_name FROM runs WHERE group_name!='' ORDER BY group_name")]
-        return dict(items=[self.serialize(row, include_account=True) for row in rows], total=total, page=page, pages=pages,
-                    accounts=accounts, models=models, groups=groups)
+        filters = history_filters(status, account, model, group, search, period, favorite, prompt)
+        return self._read_page(page, filters, selection_only, include_account=True)
 
-    def stats(self):
-        since = time.time() - 86400
+    def _read_page(self, page, filters, selection_only, include_account, group_by=None):
         with self.db() as db:
-            counts = {row["status"]: row["n"] for row in db.execute(
-                "SELECT status,count(*) AS n FROM run_outcomes WHERE started>=? GROUP BY status", (since,))}
-            enabled_nodes = db.execute("SELECT COUNT(*) FROM nodes n LEFT JOIN node_groups g ON g.id=n.group_id "
-                                       "WHERE n.enabled=1 AND (n.group_id IS NULL OR g.enabled=1) "
-                                       "AND (n.protocol='codex' OR length(trim(n.api_key))>0)").fetchone()[0]
-        success, failed = counts.get("success", 0), counts.get("error", 0)
-        completed = success + failed
-        # The displayed total and success-rate denominator use the same outcomes.
-        # Cancelled and unfinished requests remain separate diagnostic counts.
-        return dict(window_hours=24, total=completed, success=success,
-                    completed=completed, failed=failed, cancelled=counts.get("cancelled", 0),
-                    running=counts.get("running", 0) + counts.get("queued", 0),
-                    rate=round(success / completed * 100, 1) if completed else None,
-                    enabled_nodes=enabled_nodes)
+            db.execute("BEGIN")
+            result = read_page(db, page, filters, selection_only, include_account, group_by)
+        if not selection_only:
+            result["items"] = [self.serialize(row, include_account=include_account) for row in result["items"]]
+            if group_by == "model":
+                for item in result["items"]:
+                    item["group_key"] = item["model"]
+        return result
+
+    def stats(self, now=None, *, include_probe=True):
+        with self.db() as db:
+            db.execute("BEGIN")
+            metrics = request_stats(db, (time.time() if now is None else now) - 86400, include_probe)
+            metrics["enabled_nodes"] = db.execute(
+                "SELECT COUNT(*) FROM nodes n LEFT JOIN node_groups g ON g.id=n.group_id "
+                "WHERE n.enabled=1 AND (n.group_id IS NULL OR g.enabled=1) "
+                "AND (n.protocol='codex' OR length(trim(n.api_key))>0)").fetchone()[0]
+            return metrics
 
     def retry_run(self, run_id):
         with self.db() as db:
@@ -1904,7 +1855,7 @@ class Monitor:
     def delete_runs(self, run_ids, account="all"):
         if not isinstance(run_ids, list) or not run_ids or len(run_ids) > 1000:
             raise ValueError("请提供 1–1000 个检测记录编号")
-        if any(isinstance(run_id, bool) or type(run_id) is not int or run_id < 1 for run_id in run_ids):
+        if any(type(run_id) is not int or not 1 <= run_id < 2**63 for run_id in run_ids):
             raise ValueError("检测记录编号无效")
         run_ids = list(dict.fromkeys(run_ids))
         placeholders = ",".join("?" for _ in run_ids)
@@ -1923,17 +1874,31 @@ class Monitor:
             db.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
         return {"deleted": len(run_ids)}
 
-    def cleanup_empty_runs(self):
-        """Clear previewless records across all accounts, keeping active work and statistics."""
-        where = " WHERE r.status NOT IN ('running','queued')"
-        where += " AND length(COALESCE(i.svg,''))=0 AND length(COALESCE(r.svg,''))=0"
+    def preview_cleanup(self, *, failed):
+        with self.db() as db:
+            _, summary = cleanup_candidates(db, failed, lambda row: bool(extract_html(run_output(row))))
+            return summary
+
+    def cleanup_failed_runs(self, *, preview=False, expected=None, snapshot=None):
+        if preview:
+            return dict(count=self.preview_cleanup(failed=True)["count"])
+        return self._cleanup_runs(True, expected, snapshot)
+
+    def cleanup_empty_runs(self, *, expected=None, snapshot=None):
+        return self._cleanup_runs(False, expected, snapshot)
+
+    def _cleanup_runs(self, failed, expected, snapshot):
+        # Older clients confirm only the failed count and send no body fields
+        # for empty records. Current clients bind both operations to a snapshot.
+        if failed or snapshot is not None or expected is not None:
+            if type(expected) is not int or expected < 1:
+                raise ValueError("请先确认要清理的记录数量")
         with self.lock, self.db() as db:
-            # Selection and deletion share the transaction/worker lock, so a
-            # worker cannot start or publish a preview between these steps.
             db.execute("BEGIN IMMEDIATE")
-            ids = [row['id'] for row in db.execute(RUN_SELECT + where)
-                   if not self.serialize(row)['has_html']]
-            # Small batches avoid SQLite's parameter limit on large galleries.
+            ids, summary = cleanup_candidates(db, failed, lambda row: bool(extract_html(run_output(row))))
+            if ((expected is not None and expected != len(ids))
+                    or (snapshot is not None and snapshot != summary["snapshot"])):
+                raise ValueError("可清理的记录已变化，请重新确认。未删除任何记录。")
             for offset in range(0, len(ids), 500):
                 batch = ids[offset:offset + 500]
                 db.execute(f"DELETE FROM runs WHERE id IN ({','.join('?' for _ in batch)})", batch)
@@ -1960,7 +1925,7 @@ class Monitor:
                 for name in ("image_library", "runs", "guest_results", "run_outcomes"):
                     db.execute(f"DELETE FROM {name}")
                 db.execute("DELETE FROM sqlite_sequence WHERE name IN ('image_library','run_outcomes')")
-            self.scheduled_queue.clear()
+            self.schedule_round.clear()
             try:
                 with self.db() as db:
                     db.execute("VACUUM")
@@ -1973,97 +1938,47 @@ class Monitor:
 
     def gallery(self, page=1, status="all", protocol="all", source="all", effort="all",
                 has_svg="all", group_by="none", selection_only=False, account="all", include_account=False, favorite="all"):
-        allowed = {
-            "status": ("all", "success", "error", "running", "cancelled"),
-            "protocol": ("all", "responses", "chat", "codex"),
-            "source": ("all", "manual", "scheduled", "retry"),
-            "effort": ("all", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
-            "has_svg": ("all", "yes", "no"),
-            "favorite": ("all", "yes", "no"),
-            "group_by": ("none", "node", "loop_group", "model", "date"),
-        }
-        values = locals()
-        if type(page) is not int or not 1 <= page <= 1000000 or any(
-            values[key] not in options for key, options in allowed.items()
-        ):
-            raise ValueError("画廊分页或筛选参数无效")
-        # Keep cancellations in history, but exclude them from gallery pages,
-        # totals and cross-page selection (including requests from older UIs).
-        clauses, args = ["r.status != 'cancelled'"], []
-        if favorite != "all":
-            clauses.append("r.favorite=?")
-            args.append(int(favorite == "yes"))
         if account != "all" and not include_account:
             raise ValueError("账号筛选需要管理登录")
-        account_clause, account_args = account_filter(account)
-        if account_clause:
-            clauses.append(account_clause)
-            args.extend(account_args)
-        if status == "success":
-            clauses.append("r.status IN ('success','passed','invalid')")
-        elif status != "all":
-            clauses.append("r.status = ?")
-            args.append(status)
-        for column, value in (("protocol", protocol), ("source", source), ("effort", effort)):
-            if value != "all":
-                clauses.append(f"r.{column} = ?")
-                args.append(value)
-        if has_svg != "all":
-            clauses.append("length(COALESCE(i.svg, r.svg)) > 0" if has_svg == "yes" else "(i.svg IS NULL AND (r.svg IS NULL OR length(r.svg) = 0))")
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        group_expression = {
-            "node": "COALESCE(NULLIF(r.node_name, ''), '历史节点')",
-            "loop_group": "COALESCE(NULLIF(r.group_name, ''), '单个模型 / 历史记录')",
-            "model": "r.model",
-            "date": "strftime('%Y-%m-%d', r.started, 'unixepoch', 'localtime')",
-        }.get(group_by)
-        with self.db() as db:
-            if selection_only:
-                selection_where = where + (" AND " if where else " WHERE ") + "r.status NOT IN ('running','queued') AND r.favorite=0"
-                ids = [row[0] for row in db.execute(
-                    "SELECT r.id FROM runs r LEFT JOIN image_library i ON i.run_id=r.id" + selection_where + " ORDER BY r.id DESC", args)]
-                return dict(ids=ids, total=len(ids))
-            total = db.execute("SELECT COUNT(*) FROM runs r LEFT JOIN image_library i ON i.run_id=r.id"+where,args).fetchone()[0]
-            pages = max(1, math.ceil(total/12))
-            page = min(page,pages)
-            order = f"{group_expression} ASC, r.id DESC" if group_expression else "r.id DESC"
-            rows = db.execute(RUN_SELECT+where+f" ORDER BY {order} LIMIT 12 OFFSET ?",[*args,(page-1)*12]).fetchall()
-            accounts = account_options(db) if include_account else None
-        items = [self.serialize(row, include_account=include_account) for row in rows]
-        for item in items:
-            item["group_key"] = ((item.get("node_name") or "历史节点") if group_by == "node" else
-                                  (item.get("group_name") or "单个模型 / 历史记录") if group_by == "loop_group" else
-                                  item.get("model") if group_by == "model" else
-                                  time.strftime("%Y-%m-%d", time.localtime(item["started"])) if group_by == "date" else None)
-        return dict(items=items,total=total,page=page,pages=pages,group_by=group_by,
-                    **({"accounts": accounts} if include_account else {}))
+        filters = gallery_filters(status, account, protocol, source, effort, has_svg, favorite, group_by)
+        return self._read_page(page, filters, selection_only, include_account, group_by)
 
     @staticmethod
     def serialize(row, detail=False, include_account=False):
         result = dict(row)
         result["favorite"] = bool(result.get("favorite", False))
+        measurement = result.pop("codex_probe", None)
+        if include_account and measurement:
+            result["probe"] = codex_probe.decode(measurement)
         if not include_account:
             result.pop("account_fingerprint", None)
             result.pop("account_label", None)
-        library_svg = result.pop("library_svg", "") or ""
-        legacy_svg = result.pop("svg", "") or ""
-        result["has_svg"] = bool(library_svg or legacy_svg)
         result["image_id"] = result.pop("library_image_id", None)
+        library_svg = result.pop("library_svg", result["image_id"])
+        legacy_svg = result.pop("svg", "")
+        result["has_svg"] = bool(library_svg or legacy_svg)
         result.pop("library_content_type", None)
         result.pop("library_created", None)
         result["filename"] = run_filename(result)
         config = {"base_url": result["base_url"]}
-        tests = json.loads(result.pop("tests", "{}"))
-        if not result.get("output") and isinstance(tests, dict):
-            result["output"] = next((test.get("output", "") for test in tests.values() if test.get("output")), "")
+        indexed_html = result.pop("indexed_html", None)
+        if indexed_html is None:
+            try:
+                result["output"] = run_output(result)
+            except (ValueError, TypeError, RecursionError):
+                result["output"] = ""
+        result.pop("tests", None)
         result["status"] = request_status(result.get("status"))
         if result["status"] == "success":
             result["error"] = ""
-        for key in ("output", "error", "returned_model", "model"):
+        for key in ("error", "returned_model", "model"):
             result[key] = redact(result.get(key) or "", config)
-        result["has_html"] = bool(extract_html(result.get("output")))
+        result["has_html"] = bool(indexed_html) if indexed_html is not None else bool(extract_html(result["output"]))
         result["base_url"] = mask_url(result["base_url"])
-        result["usage"] = json.loads(result.get("usage") or "{}")
+        try:
+            result["usage"] = json.loads(result.get("usage") or "{}")
+        except (ValueError, TypeError, RecursionError):
+            result["usage"] = {}
         result.pop('usd_test', None)  # Ignore retired estimates in legacy databases.
         for key in ("checks", "test_version", "scene", "nonce", "test_type"):
             result.pop(key, None)
@@ -2072,39 +1987,69 @@ class Monitor:
             result.pop("prompt", None)
         return result
 
-    def state(self):
+    def prompts(self):
+        with self.lock, self.db() as db:
+            active = db.execute("SELECT json_extract(value,'$.active_prompt_id') FROM settings WHERE id=1").fetchone()[0]
+            return prompt_store.presets(db, active)
+
+    def state(self, timeline_tag=None, *, include_prompts=False):
         # All scheduling mutations use this same lock. Return one coherent
         # database snapshot, never a client-side guess of the current state.
-        with self.lock:
-            return self._state_snapshot()
+        with self.lock, self.db() as db:
+            db.execute("BEGIN")
+            return self._state_snapshot(db, timeline_tag, include_prompts)
 
-    def _state_snapshot(self):
+    def _state_snapshot(self, db, timeline_tag, include_prompts):
         now = time.time()
-        with self.db() as db:
-            rows = db.execute(RUN_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,)).fetchall()
-            running = db.execute("SELECT id FROM runs WHERE status='running'").fetchone()
-        results = [self.serialize(r) for r in rows]
-        metrics = self.stats()
-        settings = self.settings(public=True)
+        if timeline_tag is None:  # Preserve full metadata for existing API clients.
+            rows = db.execute(LIST_SELECT + " WHERE r.started>=? ORDER BY r.id DESC", (now-86400,))
+            timeline = dict(timeline=[self.serialize(r) for r in rows])
+        else:
+            timeline = live_timeline(db, now-86400, self.timeline_epoch, timeline_tag, redact)
+        running = db.execute("SELECT id,node_id FROM runs WHERE status='running'").fetchone()
+        metrics = request_stats(db, now-86400, include_prompts)
+        settings = self._settings(db, public=True)
         public = {key: settings[key] for key in ("base_url", "model", "effort", "protocol", "enabled", "next_run", "interval_seconds", "guest_enabled", "node_name", "active_node_id", "schedule_mode", "pause_reason", "active_group_id", "active_group_name", "group_ready", "group_requires_codex", "group_schedule_version")}
-        with self.lock:
-            queued_counts = Counter(self.scheduled_queue)
-            queued_ids = list(queued_counts)
-            stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
-        with self.db() as db:
-            queued_rows = {row['id']: row for row in db.execute(
-                f"SELECT id,model,effort FROM nodes WHERE id IN ({','.join('?' for _ in queued_ids)})", queued_ids
-            ).fetchall()} if queued_ids else {}
-            queued_nodes = [f"{queued_rows[node_id]['model']} · {queued_rows[node_id]['effort']} ×{count}"
-                            for node_id, count in queued_counts.items() if node_id in queued_rows]
-        account = self.codex_snapshot()
-        return dict(settings=public, groups=self.groups(), server_time=now, page_presence_required=True, page_presence_transport='stream',
+        if include_prompts and settings["probe_available"]:
+            public["probe_enabled"] = settings["probe_enabled"]
+        queued_counts = Counter(self.scheduled_queue)
+        stopping = bool(self.preparing and self.preparing.is_set()) or any(event.is_set() for event in self.run_cancellations.values())
+        editing = group_schedule.edit_state(self, settings, running)
+        active = settings["active_prompt_id"]
+        prompt_name = db.execute("SELECT name FROM prompt_presets WHERE id=?", (active,)).fetchone()[0]
+        if include_prompts:
+            timeline["prompts"] = prompt_store.presets(db, active, summary=True)
+        groups = list(group_schedule.read_groups(db).values())
+        members = {node['id']: node for group in groups for node in group['members']} if queued_counts else {}
+        queued_nodes = [f"{members[node_id]['model']} · {members[node_id]['effort']} ×{count}"
+                        for node_id, count in queued_counts.items() if node_id in members]
+        row = db.execute("SELECT account, json_array_length(models) AS model_count FROM codex_sync WHERE id=1").fetchone()
+        account = json.loads(row["account"]) if row else {}
+        auto = None
+        if account.get('identity_source') == 'auto_sync':
+            auto = ('pending' if account.get('error_code') == 'sync_pending'
+                    else 'ready' if account.get('logged_in') and row['model_count'] else 'failed')
+        return dict(active_prompt_id=active, active_prompt_name=prompt_name,
+                    settings=public, groups=groups, group_edit=editing, server_time=now, page_presence_required=True, page_presence_transport='stream',
+                    auto_sync=auto, auto_sync_id=f'{self.timeline_epoch}-{self.account_revision}' if auto else None,
                     account_sync_required=not account.get('logged_in',False),
                     running=running[0] if running else None, preparing=self.preparing is not None, stopping=stopping,
-                    queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), timeline=results, task_prompt=settings["task_prompt"],
+                    queued_nodes=queued_nodes, queued_runs=sum(queued_counts.values()), task_prompt=settings["task_prompt"], **timeline,
                     stats=dict(total=metrics["total"], success=metrics["success"],
                                completed=metrics["completed"], errors=metrics["failed"],
-                               cancelled=metrics["cancelled"], running=metrics["running"], rate=metrics["rate"]))
+                               cancelled=metrics["cancelled"], running=metrics["running"], rate=metrics["rate"],
+                               **({"probe": metrics["probe"]} if include_prompts else {})))
+
+
+WEB_ROUTES = {
+    "/": "index.html", "/admin": "admin.html", "/admin/": "admin.html",
+    "/admin/records": "records.html", "/admin/records/": "records.html",
+    **{"/" + name: name for name in (
+        "admin.js", "groups.js", "prompts.js", "records.js", "privacy.js", "live.js",
+        "previews.js", "gif-export.js", "app.js", "gallery.js", "details.js", "guests.js",
+        "style.css", "ui.css", "ui.js", "gallery.css", "favicon.svg",
+    )},
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2113,7 +2058,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, data, content_type="application/json; charset=utf-8", status=200, svg=False, download_name=None, preview=False, auth_cookie=None, attachment=False):
         if not isinstance(data, bytes):
-            data = json.dumps(with_local_times(data), ensure_ascii=False).encode()
+            data = json.dumps(with_local_times(data), ensure_ascii=False, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -2165,14 +2110,18 @@ class Handler(BaseHTTPRequestHandler):
             cookie["secure"] = True
         return cookie.OutputString()
 
+    @property
+    def personal_mode(self):
+        return getattr(self.server, "personal_mode", False)
+
     def authorized(self):
+        if self.personal_mode:
+            return direct_local_request(self)
         return any(self.server.monitor.authenticated(token)
                    for token in (self.bearer_token(), self.cookie_token()) if token)
 
     def local_setup(self):
-        host = parse.urlsplit("http://" + self.headers.get("Host", "")).hostname
-        return (self.server.server_address[0] in ("127.0.0.1", "::1") and host in ("127.0.0.1", "localhost", "::1")
-                and self.client_address[0] in ("127.0.0.1", "::1") and not self.headers.get("Forwarded") and not self.headers.get("X-Forwarded-For"))
+        return not self.personal_mode and direct_local_request(self)
 
     def page_stream(self, query):
         monitor = self.server.monitor
@@ -2219,9 +2168,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.page_stream(url.query)
             if url.path == "/api/auth/status":
                 return self.send({"configured": monitor.password_configured(), "setup_allowed": self.local_setup(),
-                                  "authenticated": self.authorized()})
+                                  "authenticated": self.authorized(), "personal_mode": self.personal_mode})
             if url.path == "/api/guest/results":
-                return self.send(monitor.guest_results())
+                return self.send(monitor.guest_results(summary=parse.parse_qs(url.query).get("summary") == ["1"]))
             guest_match = re.fullmatch(r"/api/guest/results/([0-9a-f]{24})(/svg|/html)?",url.path)
             if guest_match:
                 with monitor.db() as db:
@@ -2229,7 +2178,7 @@ class Handler(BaseHTTPRequestHandler):
                 if row:
                     result = json.loads(row[0])
                     if not guest_match[2]:
-                        return self.send(monitor.guest_view(result))
+                        return self.send(monitor.guest_view(result, summary=parse.parse_qs(url.query).get("summary") == ["1"]))
                     if guest_match[2] == "/html":
                         if html := extract_html(result.get("output")):
                             if parse.parse_qs(url.query).get("preview") == ["1"]:
@@ -2247,19 +2196,26 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/admin/"):
                 if not self.authorized():
                     return self.send({"error": "请输入管理口令"}, status=401)
+                if url.path == "/api/admin/prompts":
+                    return self.send(monitor.prompts())
                 if url.path == "/api/admin/settings":
                     return self.send(monitor.settings(public=True))
                 if url.path == "/api/admin/nodes":
                     return self.send(monitor.nodes())
                 if url.path == "/api/admin/groups":
                     return self.send(monitor.groups())
+                if url.path in ("/api/admin/runs/cleanup", "/api/admin/runs/cleanup-failed"):
+                    failed = url.path.endswith("-failed")
+                    if failed and parse.parse_qs(url.query).get("preview") != ["1"]:
+                        return self.send(monitor.cleanup_failed_runs(preview=True))
+                    return self.send(monitor.preview_cleanup(failed=failed))
                 if url.path == "/api/admin/runs":
                     params = parse.parse_qs(url.query)
                     if "page" in params:
                         try:
                             return self.send(monitor.history(page=int(params["page"][0]),
                                 **{key: params.get(key, ["all"])[0] for key in ("status", "account", "model", "group", "period", "favorite")},
-                                search=params.get("search", [""])[0], selection_only=params.get("selection", ["0"])[0] == "1"))
+                                search=params.get("search", [""])[0], prompt=params.get("prompt", [""])[0], selection_only=params.get("selection", ["0"])[0] == "1"))
                         except ValueError as exc:
                             return self.send({"error":str(exc)}, status=400)
                     before = parse.parse_qs(url.query).get("before", [None])[0]
@@ -2282,7 +2238,9 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/admin/codex":
                     return self.send(monitor.codex_snapshot())
             if url.path == "/api/state":
-                return self.send(dict(monitor.state(), authenticated=self.authorized()))
+                authorized = self.authorized()
+                return self.send(dict(monitor.state(self.headers.get("X-Pelican-Timeline"), include_prompts=authorized),
+                                      authenticated=authorized, personal_mode=self.personal_mode))
             if url.path == "/api/runs":
                 params = parse.parse_qs(url.query)
                 include_account = self.authorized()
@@ -2326,8 +2284,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not match[2]:
                         return self.send(monitor.serialize(row, detail=True, include_account=self.authorized()))
             return self.send({"error": "未找到记录"}, status=404)
-        files = {"/": "index.html", "/admin": "admin.html", "/admin/": "admin.html", "/admin/records": "records.html", "/admin/records/": "records.html", "/admin.js": "admin.js", "/records.js": "records.js", "/privacy.js": "privacy.js", "/live.js": "live.js", "/previews.js": "previews.js", "/gif-export.js": "gif-export.js", "/app.js": "app.js", "/style.css": "style.css", "/favicon.svg": "favicon.svg"}
-        name = files.get(url.path)
+        name = WEB_ROUTES.get(url.path)
         if name:
             types = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}
             data = (ROOT / "web" / name).read_bytes()
@@ -2338,21 +2295,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(data, types[name.split(".")[-1]] + "; charset=utf-8")
         self.send({"error": "页面不存在"}, status=404)
 
+    def reject_post(self, status, message):
+        self.close_connection = True
+        self.send({"error": message}, status=status)
+        discard_post_body(self.connection, self.rfile, self.headers.get("Content-Length"))
+
     def do_POST(self):
         if self.path not in ("/api/guest/run", "/api/auth/login", "/api/auth/setup", "/api/auth/logout") and not self.authorized():
-            return self.send({"error": "请输入管理口令"}, status=401)
+            return self.reject_post(401, "请输入管理口令")
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-            return self.send({"error": "仅接受 JSON 请求"}, status=415)
+            return self.reject_post(415, "仅接受 JSON 请求")
         origin = self.headers.get("Origin")
         if origin and parse.urlsplit(origin).netloc != self.headers.get("Host"):
-            return self.send({"error": "不接受跨站请求"}, status=403)
+            return self.reject_post(403, "不接受跨站请求")
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16384:
+            # A JSON surrogate pair may take 12 bytes per Unicode character.
+            limit = 49152 if self.path.startswith("/api/admin/prompts") else 16384
+            if not 0 < length <= limit:
                 raise ValueError("请求大小无效")
             values = json.loads(self.rfile.read(length))
             if not isinstance(values, dict):
                 raise ValueError("请求必须为 JSON 对象")
+            if self.personal_mode and self.path.startswith("/api/auth/"):
+                return self.send({"error": "本机个人模式无需登录"}, status=404)
             if self.path == "/api/auth/setup":
                 if not self.local_setup():
                     return self.send({"error":"首次设置密码仅允许在服务所在机器完成"},status=403)
@@ -2369,7 +2335,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.monitor.logout(token)
                 return self.send({"ok":True}, auth_cookie=self.session_cookie())
             if self.path == "/api/admin/settings":
-                return self.send(self.server.monitor.save(values))
+                return self.send(self.server.monitor.save(values, http=True))
+            if self.path == "/api/admin/prompts":
+                return self.send(prompt_store.change(self.server.monitor, values, PROMPT), status=201)
+            preset = re.fullmatch(r"/api/admin/prompts/([1-9]\d{0,17})(?:/(select|reset|delete))?", self.path)
+            if preset:
+                return self.send(prompt_store.change(self.server.monitor, values, PROMPT, int(preset[1]), preset[2]))
             if self.path in ('/api/admin/page/presence','/api/admin/page/leave'):
                 return self.send(self.server.monitor.page_presence(values.get('page_id'),values.get('sequence'),
                     leaving=self.path.endswith('/leave')))
@@ -2439,8 +2410,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(self.server.monitor.stop_run(int(stop[1])))
             if self.path == "/api/admin/runs/delete":
                 return self.send(self.server.monitor.delete_runs(values.get("ids"), account=values.get("account", "all")))
-            if self.path == "/api/admin/runs/cleanup":
-                return self.send(self.server.monitor.cleanup_empty_runs())
+            if self.path in ("/api/admin/runs/cleanup", "/api/admin/runs/cleanup-failed"):
+                monitor = self.server.monitor
+                cleanup = monitor.cleanup_failed_runs if self.path.endswith("-failed") else monitor.cleanup_empty_runs
+                return self.send(cleanup(expected=values.get("expected"), snapshot=values.get("snapshot")))
             favorite = re.fullmatch(r"/api/admin/runs/([1-9]\d{0,17})/favorite", self.path)
             if favorite:
                 return self.send(self.server.monitor.set_favorite(int(favorite[1]), values.get("favorite")))
@@ -2457,6 +2430,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "访客队列已满，请稍后再试"}, status=429)
                 return self.send(result, status=202)
             return self.send({"error": "接口不存在"}, status=404)
+        except RunUnavailable as exc:
+            self.send(dict(error=str(exc)), status=503)
+        except prompt_store.PromptConflict as exc:
+            self.send(dict(error=str(exc)), status=409)
         except (ValueError, TypeError) as exc:
             self.send(dict(error=str(exc), **({'error_code':exc.code} if isinstance(exc, CodexAccountError) else {})), status=400)
 
@@ -2464,26 +2441,6 @@ class Handler(BaseHTTPRequestHandler):
 def _request_stop(*_):
     """把 SIGTERM 转成 KeyboardInterrupt，走和 Ctrl-C 相同的收尾路径。"""
     raise KeyboardInterrupt
-
-
-def acquire_instance_lock(directory):
-    """取得数据目录的独占锁，调用方需持有返回的文件对象，否则锁会随之释放。
-
-    平台重建容器时旧实例可能还在停止过程中，宽限期内它仍然活着并持有锁，因此放弃
-    之前留出一段重试窗口，免得把能自愈的竞争变成部署失败。窗口要盖过平台的停止宽限
-    期（Kubernetes 默认 30 秒），否则旧实例还没退干净，新实例就先放弃了。
-    """
-    instance_lock = (directory / "server.lock").open("a+b")
-    deadline = time.monotonic() + LOCK_WAIT
-    while True:
-        try:
-            lock_file(instance_lock)
-            return instance_lock
-        except OSError:
-            if time.monotonic() >= deadline:
-                raise SystemExit(f"此数据目录已有检测服务运行（已等待 {LOCK_WAIT} 秒），"
-                                 "不能启动第二个调度进程") from None
-            time.sleep(1)
 
 
 def open_public_page(host, port):
@@ -2526,13 +2483,14 @@ def open_public_page(host, port):
 
 def main():
     os.umask(0o077)
-    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "18765"))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT") or "18765")
     token = os.environ.get("ADMIN_TOKEN", "")
     directory = Path(os.environ.get("DATA_DIR", str(ROOT / "data")))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     # ponytail: one process owns scheduling; use a distributed lease before running multiple replicas.
     instance_lock = acquire_instance_lock(directory)
-    monitor = Monitor(directory)
+    local_probe = codex_probe.run if host in ("127.0.0.1", "localhost") else None
+    monitor = Monitor(directory, probe_call=local_probe)
     if token and not monitor.password_configured():
         # 只在初始化时校验；已设过密码的实例继续忽略 ADMIN_TOKEN，改坏了也不至于起不来。
         if not 6 <= len(token) <= 256:
@@ -2545,8 +2503,11 @@ def main():
     # 配置齐备之后才开端口，免得平台的健康探针先看到一个随即退出的服务。
     server = ThreadingHTTPServer((host, port), Handler)
     server.monitor = monitor
+    server.personal_mode = host in ("127.0.0.1", "localhost") and not token
+    if server.personal_mode:
+        monitor.account_sync.enable(login_status, available_models)
     threading.Thread(target=monitor.scheduler, daemon=True).start()
-    print(f"Pelican Watch: http://{host}:{port}", flush=True)
+    announce_server(host, port, server.server_port)
     # PID 1 不执行信号的默认处置，不接管 SIGTERM 就只能等平台宽限期结束后被 SIGKILL。
     # 转成 KeyboardInterrupt 交给下面现成的退出路径；注意不能在这里调 server.shutdown()，
     # 它必须由 serve_forever 之外的线程调用，从主线程调会死锁。

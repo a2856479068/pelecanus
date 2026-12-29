@@ -58,6 +58,9 @@ window.PelicanLive = (() => {
   }
   function leavePage() {
     pageLeaving=true;
+    revision++;
+    clearTimeout(timer);
+    controller?.abort();
     pageStream?.close(); pageStream=null;
     if (!snapshot?.authenticated || !snapshot?.page_presence_required) return;
     const body=JSON.stringify({page_id:pageId,sequence:++presenceSequence});
@@ -83,6 +86,26 @@ window.PelicanLive = (() => {
     if (error?.kind === 'retry') return '状态同步失败 · 正在自动重试';
     return '服务连接中断 · 正在自动重连';
   }
+  function timelineKey(value) {
+    return value.timeline_tag ?? JSON.stringify(value.timeline.map(r => [r.id,r.started,r.status,r.finished,r.favorite]));
+  }
+  async function readState(signal) {
+    const previous = snapshot;
+    const headers = {'X-Pelican-Timeline':previous?.timeline_tag || 'initial'};
+    const response = await fetch('/api/state', {cache:'no-store', credentials:'same-origin', headers, signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const value = await response.json();
+    if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
+    // Only reuse a timeline explicitly confirmed by this response. No persisted state.
+    const reuse = value.timeline_tag && !Array.isArray(value.timeline);
+    if (reuse && (value.timeline_tag !== previous?.timeline_tag || !Array.isArray(previous.timeline))) {
+      throw new Error('时间线版本不匹配');
+    }
+    signal?.throwIfAborted();
+    rememberTimes(value);
+    if (reuse) value.timeline = previous.timeline;
+    return value;
+  }
   async function refresh() {
     if (pageLeaving || pending || !listeners.length) return pending;
     clearTimeout(timer);
@@ -96,12 +119,8 @@ window.PelicanLive = (() => {
     const abort = setTimeout(() => requestController.abort(), 10000);
     pending = (async () => {
       try {
-        const response = await fetch('/api/state', {cache:'no-store', credentials:'same-origin', signal:requestController.signal});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const value = await response.json();
+        const value = await readState(requestController.signal);
         if (version !== revision) return;
-        if (!Number.isFinite(value.server_time) || !value.settings) throw new Error('无效状态');
-        rememberTimes(value);
         snapshot = value; connected = true; receivedAt = performance.now(); failures = 0;
         void presence();
         // A broken rendering callback is not a network disconnection.
@@ -123,16 +142,19 @@ window.PelicanLive = (() => {
         clearTimeout(abort);
         clearTimeout(stale);
         pending = null;
-        timer = setTimeout(refresh, version === revision ? 1000 : 0);
+        if (!pageLeaving && version === revision) timer = setTimeout(refresh, 1000);
       }
     })();
     return pending;
   }
-  function invalidate(broadcast = true) {
+  async function invalidate(broadcast = true) {
     revision++;
     controller?.abort();
     if (broadcast) channel?.postMessage('refresh');
-    void refresh();
+    // Wait for the superseded request's cleanup before taking the shared
+    // polling slot. Concurrent invalidations can await the same new snapshot.
+    if (pending) await pending;
+    return refresh();
   }
   function accountChanged(broadcast = true) {
     if (broadcast) channel?.postMessage('account-changed');
@@ -142,11 +164,15 @@ window.PelicanLive = (() => {
   if (channel) channel.onmessage = event => event.data === 'account-changed' ? accountChanged(false) : invalidate(false);
   addEventListener('focus', () => invalidate(false));
   addEventListener('pagehide', leavePage);
-  addEventListener('pageshow', () => { pageLeaving=false; lastPresence=-Infinity; invalidate(false); });
+  addEventListener('pageshow', () => {
+    if (!pageLeaving) return;
+    pageLeaving=false; lastPresence=-Infinity; invalidate(false);
+  });
   addEventListener('visibilitychange', () => { if (!document.hidden) invalidate(false); });
   return {
     date,
     rememberTimes,
+    timelineKey,
     start(state, error) { listeners.push({state, error}); void refresh(); },
     invalidate,
     accountChanged,

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,27 @@ HTML = '<!doctype html><html><body style="margin:0">' + SVG + '</body></html>'
 
 
 class GIFExportTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('PELICAN_TEST_BROWSER'), '需要指定本地录制浏览器')
+    def test_configured_browser_records_real_animation_in_the_offline_frame(self):
+        try:
+            from PIL import Image
+            import playwright.sync_api
+        except ImportError:
+            self.skipTest('需要安装可选 GIF 依赖')
+        document = HTML.replace('<svg ', '<svg width="800" height="400" ').replace(
+            'fill="red"/>', 'fill="red"><animate attributeName="cx" values="50;350;50" '
+                           'dur="1s" repeatCount="indefinite"/></circle>')
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(os.environ, PELICAN_GIF_BROWSER=os.environ['PELICAN_TEST_BROWSER']), \
+                patch.object(gif_export, 'EXPORT_SECONDS', 2), patch.object(gif_export, 'EXPORT_FPS', 5):
+            target = Path(folder) / 'sample.gif'
+            gif_export.render_gif(document, target)
+            with Image.open(target) as recorded:
+                self.assertEqual(recorded.size, (640, 320))
+                self.assertEqual(recorded.info['loop'], 0)
+                self.assertTrue(recorded.is_animated)
+                self.assertGreater(recorded.n_frames, 1)
+
     def test_parallel_export_is_rejected_without_starting_another_browser(self):
         with patch.object(gif_export, '_export_slot', threading.BoundedSemaphore(1)):
             gif_export._export_slot.acquire()

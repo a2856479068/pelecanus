@@ -11,6 +11,7 @@ from urllib import error, request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from server import Handler, Monitor, ThreadingHTTPServer
+from worker_wait import wait_for_worker
 
 HTML = '<html><body><canvas></canvas></body></html>'
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>'
@@ -78,6 +79,78 @@ class PublicCleanupTests(unittest.TestCase):
         self.assertEqual(self.monitor.cleanup_empty_runs()['deleted'], 1105)
         self.assertEqual(self.monitor.stats(), before)
 
+    def test_failed_cleanup_rechecks_count_and_keeps_other_outcomes_and_favorites(self):
+        cleanup = self.monitor.cleanup_failed_runs
+        kept = {self.seed(status=status) for status in ('success','passed','invalid','cancelled','running','queued')}
+        protected = self.seed()
+        kept.add(protected)
+        failed = {self.seed(), self.seed(account=''), self.seed(account='acct-bbbbbbbbbbbb')}
+        count = cleanup(preview=True)['count']
+        self.assertEqual(count, 4)
+        self.monitor.set_favorite(protected, True)
+        for stale in (count, None, True, 0):
+            with self.assertRaises(ValueError):
+                cleanup(expected=stale)
+        self.assertEqual(self.monitor.history()['total'], len(failed | kept))
+        with self.monitor.db() as db:
+            config = json.loads(db.execute('SELECT value FROM settings WHERE id=1').fetchone()[0])
+            config['consecutive_failures'] = 1
+            self.monitor.store_settings(db, config)
+        before = self.monitor.stats()
+        self.assertEqual(set(cleanup(expected=3)['ids']), failed)
+        self.assertEqual(cleanup(preview=True)['count'], 0)
+        self.assertEqual({r['id'] for r in self.monitor.history()['items']}, kept)
+        self.assertEqual(self.monitor.stats(), before)
+        self.assertEqual(self.monitor.settings()['consecutive_failures'], 1)
+
+    def test_same_count_different_targets_invalidates_confirmation(self):
+        m = self.monitor
+        first, second = self.seed(), self.seed(favorite=True)
+        failures = m.preview_cleanup(failed=True)
+        empty = m.preview_cleanup(failed=False)
+        self.assertEqual((failures["count"], empty["count"], empty["favorites"]), (1, 2, 1))
+        m.set_favorite(first, True)
+        m.set_favorite(second, False)
+        for cleanup, preview in [(m.cleanup_failed_runs, failures), (m.cleanup_empty_runs, empty)]:
+            with self.assertRaisesRegex(ValueError, "重新确认"):
+                cleanup(expected=preview["count"], snapshot=preview["snapshot"])
+        self.assertEqual(m.history()["total"], 2)
+        valid = m.preview_cleanup(failed=True)
+        self.seed(status="success", output=HTML)
+        self.assertEqual(m.cleanup_failed_runs(expected=1, snapshot=valid["snapshot"])["ids"], [second])
+        self.assertEqual(m.history()["total"], 2)
+
+    def test_stale_selections_cannot_delete_new_artwork_after_upgrade_restart_or_reset(self):
+        m = self.monitor
+        m.save(dict(protocol="chat", base_url="https://example.com/v1", api_key="fixture", model="test"))
+        stale = self.seed()
+        m.delete_runs([stale])
+        with m.db() as db:
+            db.execute("DROP TRIGGER runs_allocate_id")
+            db.execute("DROP TABLE run_sequence")
+        for reset in (False, True, False):
+            m = Monitor(m.path.parent, model_call=lambda *_: (HTML, {}, "fixture"))
+            new = m.run_once()
+            wait_for_worker(m)
+            self.assertGreater(new, stale)
+            with self.assertRaisesRegex(ValueError, "不存在"):
+                m.delete_runs([stale])
+            self.assertEqual(m.gallery()["items"][0]["id"], new)
+            if reset:
+                m.reset_generation_data()
+            else:
+                m.delete_runs([new])
+            stale = new
+
+    def test_rollback_does_not_allocate_an_id(self):
+        self.seed()
+        with self.monitor.db() as db:
+            before = db.execute("SELECT last_id FROM run_sequence").fetchone()[0]
+            db.execute("""INSERT INTO runs(started,status,source,model,base_url,effort,protocol,scene,nonce,prompt)
+                        VALUES (1,'error','manual','test','','low','codex','','','')""")
+            db.rollback()
+            self.assertEqual(db.execute("SELECT last_id FROM run_sequence").fetchone()[0], before)
+
     def test_cleanup_http_requires_auth_and_same_origin(self):
         self.monitor.setup_password('test-password')
         rid = self.seed()
@@ -94,6 +167,13 @@ class PublicCleanupTests(unittest.TestCase):
                 headers['Origin'] = origin
             return client.open(request.Request(base + path, json.dumps(values).encode(), headers), timeout=3)
         try:
+            failed = '/api/admin/runs/cleanup-failed'
+            with self.assertRaises(error.HTTPError) as denied:
+                client.open(base + failed, timeout=3)
+            self.assertEqual(denied.exception.code, 401)
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':2})
+            self.assertEqual(denied.exception.code, 401)
             with self.assertRaises(error.HTTPError) as denied:
                 post('/api/admin/runs/cleanup', {})
             self.assertEqual(denied.exception.code, 401)
@@ -102,10 +182,30 @@ class PublicCleanupTests(unittest.TestCase):
             with self.assertRaises(error.HTTPError) as denied:
                 post('/api/admin/runs/cleanup', {}, 'https://other.example')
             self.assertEqual(denied.exception.code, 403)
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':2}, 'https://other.example')
+            self.assertEqual(denied.exception.code, 403)
+            with client.open(base + failed, timeout=3) as response:
+                self.assertEqual(json.load(response), {'count':2})
+            for endpoint in (failed, '/api/admin/runs/cleanup'):
+                with client.open(base + endpoint + '?preview=1', timeout=3) as response:
+                    preview = json.load(response)
+                    self.assertEqual(preview['count'], 2)
+                    self.assertEqual(preview['favorites'], 0)
+                    self.assertTrue(preview['snapshot'])
+                with self.assertRaises(error.HTTPError) as stale:
+                    post(endpoint, {'expected':2, 'snapshot':'outdated'})
+                self.assertEqual(stale.exception.code, 400)
+            with self.assertRaises(error.HTTPError) as denied:
+                post(failed, {'expected':1})
+            self.assertEqual(denied.exception.code, 400)
             with post('/api/admin/runs/cleanup', {'account':ACCOUNT}) as response:
                 result = json.load(response)
                 self.assertEqual(set(result['ids']), {rid, other})
                 self.assertEqual(result['deleted'], 2, 'Old-page account filters cannot limit cleanup')
+            rid = self.seed()
+            with post(failed, {'expected':1}) as response:
+                self.assertEqual(json.load(response), {'deleted':1, 'ids':[rid]})
         finally:
             http.shutdown()
             thread.join(3)

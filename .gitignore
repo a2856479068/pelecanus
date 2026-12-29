@@ -2,6 +2,7 @@
 /*
 !/.gitignore
 !/README.md
+!/DESIGN.md
 !/AGENTS.md
 !/CLAUDE.md
 !/build-exe.ps1
@@ -12,7 +13,16 @@
 !/app/
 /app/*
 !/app/server.py
+!/app/prompt_store.py
+!/app/group_schedule.py
+!/app/run_queries.py
 !/app/codex_runner.py
+!/app/codex_probe.py
+!/app/probe_assets/
+/app/probe_assets/*
+!/app/probe_assets/roots.pem.gz
+!/app/probe_assets/NOTICES.txt
+!/app/codex_sync.py
 !/app/usage_ledger.py
 !/app/local_runtime.py
 !/app/gif_export.py
@@ -32,19 +42,30 @@
 !/app/web/admin.html
 !/app/web/records.html
 !/app/web/app.js
+!/app/web/gallery.js
+!/app/web/details.js
+!/app/web/guests.js
 !/app/web/live.js
 !/app/web/admin.js
+!/app/web/groups.js
+!/app/web/prompts.js
 !/app/web/records.js
 !/app/web/privacy.js
 !/app/web/previews.js
 !/app/web/preview-bridge.js
 !/app/web/gif-export.js
 !/app/web/style.css
+!/app/web/ui.css
+!/app/web/ui.js
+!/app/web/gallery.css
 !/app/web/favicon.svg
 !/app/web/favicon.ico
 !/zeabur/
 /zeabur/*
 !/zeabur/template.yaml
+!/docs/
+/docs/*
+!/docs/prompts-and-agy-architecture.md
 
 # Runtime data, credentials, backups, and local tools are always private.
 **/data/

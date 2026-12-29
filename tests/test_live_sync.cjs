@@ -22,7 +22,7 @@ function harness({managed=false,beacon=true,stream=false,serverStream=stream}={}
       }
       return new Promise((resolve,reject)=>{
       assert.equal(url,'/api/state'); assert.equal(options.cache,'no-store');
-      const request={resolve:()=>resolve({ok:true,json:async()=>({server_time:now/1000,settings:{},authenticated:managed,page_presence_required:managed,page_presence_transport:serverStream?'stream':undefined})}),reject,signal:options.signal};
+      const request={headers:options.headers,resolve:(extra={})=>resolve({ok:true,json:async()=>({server_time:now/1000,settings:{},...extra,authenticated:managed,page_presence_required:managed,page_presence_transport:serverStream?'stream':undefined})}),reject,signal:options.signal};
       requests.push(request);
       options.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
     });}};
@@ -166,4 +166,52 @@ test('hung requests time out without overlapping; focus invalidation is not a di
   assert.equal(h.requests[1].signal.aborted,true);assert.equal(h.requests.length,3);
   h.requests[2].resolve();await h.flush();
   assert.equal(h.errors.length,count);assert.equal(h.live.fresh(),true);
+});
+
+test('invalidations share the next poll, even if the server clock moves back',async()=>{
+  const h=harness();h.start();
+  h.requests[0].resolve({server_time:100});await h.flush();
+  await h.advance(1000);
+  const a=h.live.invalidate(false), b=h.live.invalidate(false);
+  await h.flush();
+  assert.equal(h.requests[1].signal.aborted,true);
+  assert.equal(h.requests.length,3);
+  h.requests[2].resolve({server_time:90});
+  await Promise.all([a,b]);
+  assert.equal(h.live.now(),90);
+  assert.equal(h.states.length,2);
+  assert.deepEqual(h.errors,[]);
+  await h.advance(1000);
+  assert.equal(h.requests.length,4);
+  h.handlers.pagehide();await h.flush();
+  assert.equal(h.requests[3].signal.aborted,true);
+  await h.advance(20000);
+  assert.equal(h.requests.length,4);
+  assert.deepEqual(h.errors,[]);
+});
+
+test('polls reuse only the timeline confirmed by the server and still apply live progress',async()=>{
+  const h=harness(); h.start();
+  h.handlers.pageshow();
+  assert.equal(h.requests.length,1);
+  assert.equal(h.requests[0].headers['X-Pelican-Timeline'],'initial');
+  const timeline=[{id:4,started:100,status:'running',local_times:{100:'2026/01/01 12:00:00'}}];
+  h.requests[0].resolve({timeline_tag:'v1',timeline,queued_runs:5});await h.flush();
+  await h.advance(1000);
+  assert.equal(h.requests[1].headers['X-Pelican-Timeline'],'v1');
+  h.requests[1].resolve({timeline_tag:'v1',queued_runs:4});await h.flush();
+  assert.equal(h.states[1].timeline,timeline);
+  assert.equal(h.states[1].queued_runs,4);
+  assert.equal(h.live.date(100),'01/01 12:00');
+  await h.advance(1000);
+  h.requests[2].resolve({timeline_tag:'v2'});await h.flush();
+  assert.deepEqual(h.errors,['retry']);
+  assert.equal(h.states.length,2);
+  await h.advance(1000);
+  assert.equal(h.requests[3].headers['X-Pelican-Timeline'],'v1');
+  h.requests[3].resolve({timeline_tag:'v2',timeline:[]});await h.flush();
+  assert.equal(h.states[2].timeline.length,0);
+  await h.advance(1000);
+  h.requests[4].resolve({timeline});await h.flush();
+  assert.equal(h.states[3].timeline,timeline,'older servers still supply a complete snapshot');
 });

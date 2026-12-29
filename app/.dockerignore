@@ -1,6 +1,13 @@
 *
 !server.py
+!prompt_store.py
+!group_schedule.py
 !codex_runner.py
+!codex_probe.py
+!probe_assets/
+!probe_assets/**
+!codex_sync.py
+!run_queries.py
 !usage_ledger.py
 !gif_export.py
 !requirements-gif.txt
