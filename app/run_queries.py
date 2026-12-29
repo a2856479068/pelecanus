@@ -1,5 +1,6 @@
-"""Metadata queries shared by the gallery, history and live status pages."""
+"""Run storage and queries shared by the gallery, history and live status pages."""
 import hashlib
+import json
 import math
 import re
 import time
@@ -317,3 +318,30 @@ def cleanup_candidates(db, failed, has_html):
         favorites += row["favorite"]
         signature.update(f"{row['id']},{row['started']},{row['favorite']},{row['status']}\n".encode())
     return ids, dict(count=len(ids), favorites=favorites, snapshot=signature.hexdigest())
+
+
+def insert_run(db, config, source, started, fingerprint, label):
+    fields = dict(config, source=source, started=started, fingerprint=fingerprint, label=label)
+    return db.execute("""INSERT INTO runs (
+        id, started, status, source, model, base_url, effort, protocol, scene, nonce, prompt, test_version, tests,
+        node_id, node_name, group_id, group_name, account_fingerprint, account_label, prompt_id, prompt_name)
+        VALUES ((SELECT last_id+1 FROM run_sequence WHERE id=1), :started, 'running', :source, :model,
+        :base_url, :effort, :protocol, '', '', :task_prompt, 3, '{}', :active_node_id, :node_name, :group_id,
+        :group_name, :fingerprint, :label, :active_prompt_id,
+        (SELECT name FROM prompt_presets WHERE id=:active_prompt_id))""", fields).lastrowid
+
+
+def store_result(db, run_id, result, has_html):
+    # Persist the generated asset and its request atomically. The
+    # legacy runs.svg column remains populated for older databases and
+    # readers; image_library is the relational gallery source.
+    db.execute("DELETE FROM image_library WHERE run_id=?", (run_id,))
+    if result["svg"]:
+        db.execute("""INSERT INTO image_library (run_id, content_type, svg, created)
+                     VALUES (?, 'image/svg+xml', ?, ?)""",
+                   (run_id, result["svg"], result["finished"]))
+    db.execute("""UPDATE runs SET status=?,finished=?,output=?,svg=?,checks='{}',error=?,
+                  usage=?,returned_model=?,tests='{}' WHERE id=? AND status='running'""",
+               (result["status"], result["finished"], result["output"], result["svg"], result["error"],
+                json.dumps(result["usage"]), result["returned_model"], run_id))
+    db.execute("INSERT INTO run_previews(run_id,has_html) VALUES (?,?)", (run_id, has_html))

@@ -137,6 +137,49 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.calls,[])
         self.assertTrue(self.monitor.settings()['enabled'])
 
+    def test_last_page_leaving_during_preparation_does_not_consume_a_repeat(self):
+        m = self.monitor
+        m.page_presence(PAGE_A, 1)
+        self.sync()
+        m.start_testing()
+        due, snapshot = m.settings()['next_run'], m.codex_snapshot
+
+        def close_during_preparation():
+            m.page_presence(PAGE_A, 2, leaving=True)
+            return snapshot()
+
+        with patch.object(m, 'codex_snapshot', side_effect=close_during_preparation):
+            self.assertIsNone(m.schedule_once(due))
+        self.assertFalse(m.preparing)
+        self.assertFalse(m.run_cancellations)
+        self.assertEqual(m.settings()['next_run'], due)
+        self.assertEqual(m.state()['queued_runs'], 1)
+        self.assertFalse(m.runs())
+        self.assertFalse(self.calls)
+        self.clock += 1
+        m.page_presence(PAGE_B, 1)
+        self.assertIsNotNone(m.schedule_once(due + 1))
+        self.wait_worker()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(m.state()['queued_runs'], 0)
+
+    def test_expired_lease_is_checked_again_before_commit(self):
+        m = self.monitor
+        m.page_presence(PAGE_A, 1)
+        self.sync()
+        m.start_testing()
+        snapshot = m.codex_snapshot
+
+        def expired():
+            self.clock += m.PAGE_TIMEOUT + 1
+            return snapshot()
+
+        with patch.object(m, 'codex_snapshot', side_effect=expired):
+            self.assertIsNone(m.schedule_once(time.time() + 1))
+        self.assertFalse(m.settings()['enabled'])
+        self.assertFalse(m.runs())
+        self.assertFalse(self.calls)
+
     def test_page_close_cancels_active_request_without_failure_or_late_resurrection(self):
         entered,release=threading.Event(),threading.Event()
         def model(config,prompt):

@@ -31,9 +31,9 @@ import prompt_store
 from codex_runner import call_codex, login_status, available_models, CodexAccountError
 from codex_sync import AccountSync
 from local_runtime import ThreadingHTTPServer, acquire_instance_lock, announce_server, direct_local_request
-from run_queries import (LIST_SELECT, account_filter, cleanup_candidates, gallery_filters, history_filters, read_page,
+from run_queries import (LIST_SELECT, account_filter, cleanup_candidates, gallery_filters, history_filters,
                          install_outcome_triggers, install_preview_index, install_run_indexes,
-                         live_timeline, request_stats, request_status)
+                         insert_run, live_timeline, read_page, request_stats, request_status, store_result)
 from gif_export import export_gif, GIFExportError, GIFExportBusy
 
 ROOT = Path(__file__).resolve().parent
@@ -686,6 +686,10 @@ def guest_error(message):
     return "API 连接或生成失败，请检查接口服务、网络和协议"
 
 
+class RunUnavailable(ValueError):
+    pass
+
+
 class Monitor:
     PAGE_TIMEOUT = 180
     PAGE_CLOSE_GRACE = 8
@@ -1014,6 +1018,12 @@ class Monitor:
                 reason = ('最后一个操作页面已关闭，生成已暂停' if latest.get('leaving') else
                           '鹈鹕页面连接已中断超过 3 分钟，生成已暂停')
                 self.pause_for_exit(reason)
+
+    def _page_allows_schedule(self):
+        # Legacy callers without page tracking still use the watchdog deadline.
+        now = time.monotonic()
+        return not self.page_clients or any(not page["leaving"] and page["expires"] > now
+                                            for page in self.page_clients.values())
 
     def _require_schedule_account(self, config):
         if self.stopped.is_set(): raise ValueError('程序正在退出')
@@ -1365,6 +1375,20 @@ class Monitor:
             raise ValueError("请先在检测设置中填写 API Key")
         return config
 
+    @contextlib.contextmanager
+    def _submission(self):
+        try:
+            with self.db() as db:
+                yield db
+        except (RuntimeError, OSError, sqlite3.Error) as exc:
+            reason = "生成任务启动失败，未发送模型请求。请检查本机资源和数据目录后重试。"
+            print(f"Run submission failed: {type(exc).__name__}", flush=True)
+            try:
+                self.stop_testing(reason)
+            except sqlite3.Error as failure:
+                print(f"Could not pause schedule: {type(failure).__name__}", flush=True)
+            raise RunUnavailable(reason) from None
+
     def start_run(self, source="manual", now=None, node_id=None, require_paused=False):
         now = time.time() if now is None else now
         def at_head():
@@ -1375,7 +1399,7 @@ class Monitor:
             if require_paused and config['enabled']:
                 raise ValueError('请先暂停循环生成，再手动生成一次')
             return source != 'scheduled' or (config['enabled'] and config['next_run'] is not None
-                and config['next_run'] <= now and at_head())
+                and config['next_run'] <= now and at_head() and self._page_allows_schedule())
         with self.lock, self.db() as db:
             self.check_page_presence()
             if source == 'scheduled' and not at_head():
@@ -1403,49 +1427,43 @@ class Monitor:
                     raise CodexAccountError('尚无可用的账号标记，请手动同步账号后重试')
                 account_fingerprint = candidate
                 account_label = status.get('account_label') or f'个人账号 {candidate[5:]}'
-            with self.lock, self.db() as db:
-                if preparing.is_set() or revision != self.account_revision:
-                    raise ValueError('已手动停止生成')
-                current = self._run_config(db, node_id)
-                # Bind the latest prompt at insertion without dropping a scheduled repeat.
-                keys = (*NODE_FIELDS, 'active_node_id', 'active_group_id')
-                if any(config.get(key) != current.get(key) for key in keys):
-                    raise ValueError('准备期间生成配置已更改，请重新生成')
-                config = current
-                if not eligible(config):
-                    return None
-                if account_fingerprint:
-                    config['_codex_account_fingerprint'] = account_fingerprint
-                    config['_codex_account'] = {key: value for key, value in status.items()
-                                                if key not in ('models', 'combinations')}
-                prompt = config["task_prompt"]
-                preset = db.execute("SELECT name FROM prompt_presets WHERE id=?", (config["active_prompt_id"],)).fetchone()
-                row = db.execute("""INSERT INTO runs (id,started,status,source,model,base_url,effort,protocol,
-                    scene,nonce,prompt,test_version,tests,node_id,node_name,group_id,group_name,
-                    account_fingerprint,account_label,prompt_id,prompt_name)
-                    VALUES ((SELECT last_id+1 FROM run_sequence WHERE id=1),?,'running',?,?,?,?,?,?,?, ?,3,'{}',?,?,?,?,?,?,?,?)""",
-                    (now, source, config["model"], config["base_url"], config["effort"], config["protocol"],
-                     "", "", prompt, config["active_node_id"], config["node_name"], config.get("group_id"), config.get("group_name", ""),
-                     account_fingerprint, account_label, config["active_prompt_id"], preset["name"]))
-                run_id = row.lastrowid
-                config['_usage_run_started'] = now
+            with self.lock:
+                self.check_page_presence()
+                with self._submission() as db:
+                    if preparing.is_set() or revision != self.account_revision:
+                        raise ValueError('已手动停止生成')
+                    current = self._run_config(db, node_id)
+                    # Bind the latest prompt at insertion without dropping a scheduled repeat.
+                    keys = (*NODE_FIELDS, 'active_node_id', 'active_group_id')
+                    if any(config.get(key) != current.get(key) for key in keys):
+                        raise ValueError('准备期间生成配置已更改，请重新生成')
+                    config = current
+                    if not eligible(config):
+                        return None
+                    if account_fingerprint:
+                        config['_codex_account_fingerprint'] = account_fingerprint
+                        config['_codex_account'] = {key: value for key, value in status.items()
+                                                    if key not in ('models', 'combinations')}
+                    prompt = config["task_prompt"]
+                    run_id = insert_run(db, config, source, now, account_fingerprint, account_label)
+                    config['_usage_run_started'] = now
+                    config.update(next_run=None, pause_reason="")
+                    self.store_settings(db, config)
+                    # The worker waits on this lock. If starting it fails,
+                    # roll back the row, counters and schedule together.
+                    threading.Thread(target=self.execute, args=(run_id, config, prompt, preparing),
+                                     name=f"pelican-run-{run_id}", daemon=True).start()
                 if source == "manual":
                     self.schedule_round.clear()
                 elif source == "scheduled" and node_id is not None:
-                    # Remove before starting the worker: a fast completion must not
-                    # race with a scheduler that still sees this node as pending.
                     self.schedule_round.advance(node_id)
-                config.update(next_run=None, pause_reason="")
-                self.store_settings(db, config)
-                cancel_event = preparing
-                self.run_cancellations[run_id] = cancel_event
+                self.run_cancellations[run_id] = preparing
+                return run_id
         finally:
             with self.lock:
                 if self.preparing is preparing:
                     self.preparing = None
                     self.preparing_node_id = None
-        threading.Thread(target=self.execute, args=(run_id, config, prompt, cancel_event), daemon=True).start()
-        return run_id
 
     def run_once(self):
         """Submit the selected group's first member without enabling its loop."""
@@ -1538,43 +1556,65 @@ class Monitor:
         self.store_settings(db, config)
 
     def execute(self, run_id, config, prompt, cancel_event=None):
+        if cancel_event is not None:
+            with self.lock:
+                # Registration happens only after a successful commit. A
+                # rolled-back number may already belong to another attempt.
+                if self.run_cancellations.get(run_id) is not cancel_event:
+                    return
         config = dict(config, _cancel_event=cancel_event, _usage_run_id=run_id,
                       _usage_ledger_path=str(self.path.parent / 'codex-usage.sqlite3'))
-        result = perform_test(config, prompt, self.model_call)
-        has_html = result["status"] == "success" and bool(extract_html(result["output"]))
-        with self.lock, self.db() as db:
-            # A stop request wins any race with a late upstream response. The
-            # worker may still be unwinding, but it cannot resurrect the run.
-            if cancel_event and cancel_event.is_set():
-                self.run_cancellations.pop(run_id, None)
-                self._schedule_after_finish(db, result["finished"])
-                return
-            run = db.execute('SELECT status,source,group_id FROM runs WHERE id=?', (run_id,)).fetchone()
-            if not run or run['status'] != 'running':
-                self.run_cancellations.pop(run_id, None)
-                return
-            # Persist the generated asset and its request atomically. The
-            # legacy runs.svg column remains populated for older databases and
-            # readers; image_library is the relational gallery source.
-            db.execute("DELETE FROM image_library WHERE run_id=?", (run_id,))
-            if result["svg"]:
-                db.execute("""INSERT INTO image_library (run_id, content_type, svg, created)
-                             VALUES (?, 'image/svg+xml', ?, ?)""",
-                           (run_id, result["svg"], result["finished"]))
-            db.execute("UPDATE runs SET status=?,finished=?,output=?,svg=?,checks='{}',error=?,usage=?,returned_model=?,tests='{}' WHERE id=? AND status='running'",
-                       (result["status"], result["finished"], result["output"], result["svg"], result["error"],
-                        json.dumps(result["usage"]), result["returned_model"], run_id))
-            db.execute("INSERT INTO run_previews(run_id,has_html) VALUES (?,?)", (run_id, has_html))
-            self.run_cancellations.pop(run_id, None)
-            # Persist the outcome and automatic pause in the same transaction,
-            # under the scheduler lock, before another request can be submitted.
-            self._record_schedule_outcome(db, run, result['status'])
-            if result.get('account_failure'):
-                self._pause_for_account(db, result['error'])
-            current = self._schedule_after_finish(db, result["finished"])
-            if (self.probes.call is not None and current["probe_enabled"] and result["status"] == "success"
-                    and (result["svg"] or has_html)):
-                self.probes.enqueue(db, run_id)
+        try:
+            result = perform_test(config, prompt, self.model_call)
+            has_html = result["status"] == "success" and bool(extract_html(result["output"]))
+        except Exception as exc:
+            with self.lock:
+                self._worker_failed(run_id, exc)
+            return
+        with self.lock:
+            try:
+                with self.db() as db:
+                    self._finish_run(db, run_id, result, has_html, cancel_event)
+                    self.run_cancellations.pop(run_id, None)
+            except Exception as exc:
+                self._worker_failed(run_id, exc)
+
+    def _worker_failed(self, run_id, exc):
+        self.run_cancellations.pop(run_id, None)
+        print(f"Run #{run_id} could not finish: {type(exc).__name__}", flush=True)
+        reason = "生成结果处理或保存失败，循环已暂停。上游可能已计费，未自动重试。"
+        try:
+            with self.db() as db:
+                updated = db.execute("UPDATE runs SET status='error',finished=?,error=? WHERE id=? AND status='running'",
+                                     (time.time(), reason, run_id))
+                if updated.rowcount:
+                    self.schedule_round.clear()
+                    config = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
+                    config.update(enabled=False, next_run=None, pause_reason=reason)
+                    self.store_settings(db, config)
+        except sqlite3.Error as failure:
+            # The original running row blocks the scheduler until recovery.
+            print(f"Run #{run_id} recovery failed: {type(failure).__name__}", flush=True)
+
+    def _finish_run(self, db, run_id, result, has_html, cancel_event):
+        # A stop request wins any race with a late upstream response. The
+        # worker may still be unwinding, but it cannot resurrect the run.
+        if cancel_event and cancel_event.is_set():
+            self._schedule_after_finish(db, result["finished"])
+            return
+        run = db.execute('SELECT status,source,group_id FROM runs WHERE id=?', (run_id,)).fetchone()
+        if not run or run['status'] != 'running':
+            return
+        store_result(db, run_id, result, has_html)
+        # Persist the outcome and automatic pause in the same transaction,
+        # under the scheduler lock, before another request can be submitted.
+        self._record_schedule_outcome(db, run, result['status'])
+        if result.get('account_failure'):
+            self._pause_for_account(db, result['error'])
+        current = self._schedule_after_finish(db, result["finished"])
+        if (self.probes.call is not None and current["probe_enabled"] and result["status"] == "success"
+                and (result["svg"] or has_html)):
+            self.probes.enqueue(db, run_id)
 
     def prepare_guest(self, values):
         if values.get("protocol") not in ("responses", "chat"):
@@ -1709,8 +1749,7 @@ class Monitor:
         with self.lock:
             # During navigation grace, keep existing work cancelable but do not
             # launch another paid request without a live controlling page.
-            if self.page_clients and not any(not client['leaving'] and client['expires']>time.monotonic()
-                                            for client in self.page_clients.values()):
+            if not self._page_allows_schedule():
                 return None
             with self.db() as db:
                 settings = self._settings(db)
@@ -2386,6 +2425,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "访客队列已满，请稍后再试"}, status=429)
                 return self.send(result, status=202)
             return self.send({"error": "接口不存在"}, status=404)
+        except RunUnavailable as exc:
+            self.send(dict(error=str(exc)), status=503)
         except prompt_store.PromptConflict as exc:
             self.send(dict(error=str(exc)), status=409)
         except (ValueError, TypeError) as exc:

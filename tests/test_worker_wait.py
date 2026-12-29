@@ -1,6 +1,7 @@
-"""A worker's empty cancellation map precedes its database close."""
+"""Worker handoff, atomic publication and database close ordering."""
 from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -8,8 +9,90 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from server import Monitor
+from server import Monitor, RunUnavailable
 from worker_wait import wait_for_worker
+
+
+class WorkerHandoffTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.calls = 0
+        self.monitor = Monitor(folder.name, model_call=self.generate)
+        self.monitor.save(dict(protocol='chat', api_key='fixture', base_url='https://example.org/v1', model='test'))
+        self.addCleanup(self.monitor.shutdown)
+
+    def generate(self, config, prompt):
+        self.calls += 1
+        return '<html><svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg></html>', {}, 'fixture'
+
+    def assert_clean_rollback(self):
+        m = self.monitor
+        self.assertFalse(m.preparing or m.run_cancellations or m.scheduled_queue)
+        self.assertFalse(m.settings()['enabled'])
+        self.assertEqual(m.stats()['total'], 0)
+        self.assertFalse(m.runs())
+        self.assertEqual(self.calls, 0)
+        self.assertEqual(m.run_once(), 1)
+        wait_for_worker(m)
+        self.assertEqual(m.stats()['success'], 1)
+        self.assertEqual(self.calls, 1)
+
+    def test_thread_start_failure_rolls_back_instead_of_leaving_a_running_row(self):
+        with patch.object(threading.Thread, 'start', side_effect=RuntimeError('fixture-only')), patch('builtins.print') as log:
+            with self.assertRaisesRegex(RunUnavailable, '未发送模型请求'):
+                self.monitor.run_once()
+            self.assertNotIn('fixture-only', str(log.call_args_list))
+        self.assert_clean_rollback()
+
+    def test_submission_commit_failure_never_reaches_the_model(self):
+        m = self.monitor
+        original_db, original_start = m.db, threading.Thread.start
+        threads = []
+
+        def track_start(thread):
+            threads.append(thread)
+            original_start(thread)
+
+        @contextmanager
+        def interrupt_commit():
+            with original_db() as db:
+                yield db
+                if db.in_transaction and db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
+                    raise sqlite3.OperationalError('fixture-only')
+
+        m.start_testing()
+        with patch.object(m, 'db', interrupt_commit), patch.object(threading.Thread, 'start', track_start), patch('builtins.print'):
+            self.assertIsNone(m.schedule_once(m.settings()['next_run']))
+        self.assertEqual(len(threads), 1)
+        threads[0].join(3)
+        self.assertFalse(threads[0].is_alive())
+        self.assert_clean_rollback()
+
+    def test_failed_publication_keeps_no_partial_image_and_never_retries_a_billed_request(self):
+        m = self.monitor
+        with m.db() as db:
+            db.execute("""CREATE TRIGGER fail_artwork BEFORE INSERT ON run_previews BEGIN
+                SELECT RAISE(ABORT, 'fixture-only'); END""")
+        m.start_testing()
+        with patch('builtins.print') as log:
+            rid = m.schedule_once(m.settings()['next_run'])
+            wait_for_worker(m)
+            self.assertNotIn('fixture-only', str(log.call_args_list))
+        self.assertFalse(m.run_cancellations or m.scheduled_queue or m.settings()['enabled'])
+        self.assertIsNone(m.schedule_once(10**10))
+        self.assertEqual(self.calls, 1)
+        result = m.runs()[0]
+        self.assertEqual((result['id'], result['status']), (rid, 'error'))
+        self.assertIn('未自动重试', result['error'])
+        self.assertFalse(result['has_html'] or result['has_svg'])
+        self.assertEqual(m.stats()['failed'], 1)
+        with m.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM image_library").fetchone()[0], 0)
+            db.execute("DROP TRIGGER fail_artwork")
+        self.assertGreater(m.run_once(), rid)
+        wait_for_worker(m)
+        self.assertEqual(m.stats()['success'], 1)
 
 
 class WorkerWaitTests(unittest.TestCase):
